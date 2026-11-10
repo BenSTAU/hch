@@ -76,9 +76,7 @@ test.describe("Catalogue des forfaits - le tableau en petite largeur", () => {
     await seConnecter(page, ADMIN_EMAIL, motDePasseAdmin());
   });
 
-  test("la description passe à la ligne, les colonnes courtes non", async ({
-    page,
-  }) => {
+  test("la description passe à la ligne", async ({ page }) => {
     const ligne = page
       .getByRole("row")
       .filter({ has: page.getByRole("link", { name: FORFAIT }) });
@@ -94,37 +92,21 @@ test.describe("Catalogue des forfaits - le tableau en petite largeur", () => {
         "le tableau",
     ).toBeGreaterThan(1);
 
-    // Les deux colonnes courtes, durée puis prix : l'alignement des colonnes
-    // voisines, que la revue demandait de ne pas perdre.
-    //
-    // ⚠️ **Ces deux assertions sont vraies mais VIDES au HEAD**, mesuré par
-    // l'agent testeur (T6) : retirer `whitespace-nowrap` des deux `TableCell`
-    // de `table-forfaits.tsx` les laisse vertes. `TableHead` garde le refus
+    // ⚠️ **Deux assertions ont été retirées ici**, sur les colonnes durée et
+    // prix. L'agent testeur les a mesurées vraies mais VIDES (T6) : retirer
+    // `whitespace-nowrap` des deux `TableCell` de `table-forfaits.tsx` les
+    // laissait vertes. `TableHead` garde le refus
     // (`src/components/ui/table.tsx`), donc la largeur min-content de la
-    // colonne est fixée par le libellé de tri, bien plus large que « 60 min » :
-    // la cellule mesure 76 px et une ligne de 375 px jusqu'à 240 px de
-    // fenêtre. Aucune largeur ne peut casser cette colonne. **Arbitrage en
-    // attente** : retirer ces assertions, ou réexaminer le `className` par
-    // colonne qu'elles prétendent garder. Elles ne sont pas fausses, donc
-    // l'exception « test fautif » n'est pas ouverte et rien n'est modifié ici.
-    const entetes = ligne.page().getByRole("columnheader");
-    const cellules = ligne.getByRole("cell");
-    for (const [index, nom] of [
-      [1, "Durée"],
-      [2, "Prix"],
-    ] as const) {
-      // L'index est ancré sur l'en-tête : une colonne insérée déplaçait
-      // l'oracle en silence (agent testeur, T8).
-      await expect(
-        entetes.nth(index),
-        `la colonne ${String(index)} doit bien être « ${nom} »`,
-      ).toContainText(nom);
-
-      expect(
-        await lignesDe(cellules.nth(index)),
-        `la colonne ${nom} ne doit pas se replier`,
-      ).toBe(1);
-    }
+    // colonne vient du libellé de tri et « 60 min » tient sur une ligne de
+    // 375 px jusqu'à 240 px de fenêtre. Une assertion qui ne peut pas rougir
+    // pour le motif qu'elle énonce coûte une relecture et ne rapporte rien.
+    // Arbitré par Benjamin le 2026-11-10 : le `className` des deux colonnes
+    // reste, il documente l'intention et mordrait si un en-tête rétrécissait,
+    // mais **rien ne le garde au navigateur** et c'est dit là-bas.
+    //
+    // Ce que la revue demandait vraiment de ne pas perdre, l'alignement des
+    // colonnes voisines, est gardé par le test de non-débordement ci-dessous,
+    // qui mesure la propriété au lieu de son symptôme.
   });
 
   /// ⚠️ **Ajouté par l'agent testeur à la vérification du lot T-B1-02.** Le

@@ -98,10 +98,15 @@ export function TableForfaits({
             </TableCell>
             {/* Les deux colonnes courtes reposent le refus de retour à la
                 ligne que `TableCell` ne porte plus : « 60 min » et « 85,00 € »
-                cassés en deux se lisent comme deux valeurs. « 60 min » porte
-                une espace ordinaire et se casserait vraiment ; le prix est
-                déjà protégé par l'espace insécable d'`Intl`, et le refus est
-                posé quand même pour que les deux colonnes se tiennent. */}
+                cassés en deux se lisent comme deux valeurs.
+
+                ⚠️ **Aucun test ne garde ces deux `className`, et c'est
+                mesuré.** `TableHead` garde `whitespace-nowrap`, donc la
+                largeur minimale de la colonne vient du libellé de tri, bien
+                plus large que son contenu : les retirer ne change rien à
+                l'écran, de 375 px jusqu'à 240 px de fenêtre (agent testeur,
+                T6). Gardés sur arbitrage du 2026-11-10 pour l'intention et
+                pour le jour où un en-tête rétrécirait. */}
             <TableCell className="whitespace-nowrap">
               {formatDuree(forfait.duration)}
             </TableCell>

@@ -104,15 +104,18 @@ export default async function AccessibilitePage() {
           Non-conformités
         </h3>
         <ul className="list-inside list-disc space-y-2">
-          <li>
-            <strong className="text-foreground">
-              Fonctionnalités dépendantes de JavaScript
-            </strong>{" "}
-            : la navigation sur petit écran et le menu qui contient la
-            déconnexion s&apos;ouvrent par un composant interactif. Sans
-            JavaScript, ces deux commandes ne s&apos;ouvrent pas. Toutes les
-            pages restent atteignables et lisibles.
-          </li>
+          {NON_CONFORMITES.map((nonConformite) => (
+            <li
+              key={nonConformite.titre}
+              data-critere={nonConformite.critere ?? undefined}
+            >
+              <strong className="text-foreground">
+                {nonConformite.titre}
+                {nonConformite.critere ? ` (${nonConformite.critere})` : null}
+              </strong>{" "}
+              : {nonConformite.detail}
+            </li>
+          ))}
         </ul>
 
         <h3 className="mt-4 font-heading text-base font-bold text-foreground">
@@ -209,6 +212,35 @@ export default async function AccessibilitePage() {
 /// déclaration de ses mises à jour, et cette question rejoint le point ouvert
 /// que T-V3-12 porte déjà sur les rubriques manquantes du format.
 const DATE_DECLARATION = "10 novembre 2026";
+
+/// Les non-conformités déclarées, en **donnée** et non en balisage.
+///
+/// Chaque entrée porte l'identifiant du critère qu'elle met en défaut, rendu à
+/// l'écran et exposé en `data-critere`. C'est cet attribut qu'interroge
+/// `tests/e2e/pages-legales.spec.ts` pour vérifier que la page déclare
+/// exactement ce que la mesure trouve.
+///
+/// ⚠️ L'oracle cherchait auparavant un **libellé** dans la prose. L'agent
+/// testeur a montré par injection que deux reformulations le contournaient
+/// (« zones de saisie », « champs du formulaire de connexion »), dans un sens
+/// comme dans l'autre : une non-conformité réelle redéclarée avec d'autres
+/// mots l'aurait fait rougir à tort. Un document opposable ne peut pas être
+/// gardé par une devinette sur sa propre prose.
+///
+/// `critere: null` quand aucun critère n'a été déterminé. La valeur ne
+/// s'invente pas ici : un numéro de critère faux dans une déclaration de
+/// conformité est pire qu'un numéro absent.
+const NON_CONFORMITES = [
+  {
+    critere: null,
+    titre: "Fonctionnalités dépendantes de JavaScript",
+    detail:
+      "la navigation sur petit écran et le menu qui contient la déconnexion " +
+      "s'ouvrent par un composant interactif. Sans JavaScript, ces deux " +
+      "commandes ne s'ouvrent pas. Toutes les pages restent atteignables et " +
+      "lisibles.",
+  },
+] as const;
 
 const SOMMAIRE = [
   { id: "engagement", label: "Engagement" },

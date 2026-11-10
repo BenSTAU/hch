@@ -384,13 +384,15 @@ test.describe("Déclaration d'accessibilité - mesure et déclaration ne peuvent
     const conforme = mesure >= 3;
 
     await page.goto("/accessibilite");
-    const nonConformites = page.getByRole("region", {
-      name: "Contenus non accessibles",
-    });
-    const nomme =
-      (await nonConformites
-        .getByText(/champs? (de saisie|de formulaire)/i)
-        .count()) > 0;
+    // ⚠️ Cet oracle cherchait un LIBELLÉ dans la prose de la déclaration,
+    // `/champs? (de saisie|de formulaire)/i`. L'agent testeur l'a contourné
+    // par injection, dans les deux sens : « zones de saisie » et « champs du
+    // formulaire de connexion » le laissaient vert sur une sur-déclaration, et
+    // une non-conformité réelle redéclarée avec d'autres mots l'aurait fait
+    // rougir à tort. Les non-conformités de la page sont désormais une donnée
+    // indexée par critère, et c'est le critère qu'on interroge : un numéro ne
+    // se reformule pas.
+    const nomme = (await page.locator('[data-critere*="1.4.11"]').count()) > 0;
 
     // Le seul oracle qui ne peut pas être vert à tort : il compare l'état
     // MESURÉ du produit à ce que la page DÉCLARE, et il rougit dans les deux
