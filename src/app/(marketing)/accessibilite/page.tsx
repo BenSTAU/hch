@@ -19,22 +19,20 @@ export const metadata: Metadata = {
 /// artefacts (audit V3, item 6) : c'est cette page-ci, et elle est la seule des
 /// trois portée par une obligation de forme.
 ///
-/// La bordure des champs de saisie a été arbitrée le 2026-08-08 en faveur de la
-/// maquette, au prix d'un écart connu à WCAG 1.4.11, pour 3:1 requis. Ni
-/// `jest-axe` ni `@axe-core/playwright` ne le signalent : axe-core en jsdom ne
-/// calcule aucun contraste, et aucune règle axe ne couvre 1.4.11.
+/// **La non-conformité de contraste des champs de saisie a été retirée le
+/// 2026-11-10.** Elle nommait l'absence de bordure au repos, avec ses chiffres
+/// (1,11:1 sur une carte, 1,05:1 sur le fond de page) ; la revue T-B1-02 a
+/// renversé cet arbitrage et `Input` porte à nouveau `border-input`, soit
+/// 3,45:1 là où 3:1 est requis (ADR-012 §D4, amendement du 2026-11-10).
+/// Déclarer en trop n'est pas neutre : une déclaration qui annonce un défaut
+/// corrigé est fausse dans l'autre sens, et c'est le seul chiffre du produit
+/// qui engage l'éditeur devant un tiers.
 ///
-/// 🐛 **Le ratio publié était faux**. La DoD T-V3-12 et la
-/// note (4) de la PR #17 écrivent « 1,06:1 », valeur qui ne correspond à aucune
-/// des deux surfaces réelles : le fond `secondary` du champ donne **1,11:1**
-/// sur une carte blanche et **1,05:1** sur le fond de page. Mesuré au
-/// navigateur par le test `pages-legales.spec.ts` « le ratio publié est celui
-/// que les tokens produisent », qui est resté rouge jusqu'à cette correction.
-/// La non-conformité, elle, est bien réelle dans les deux cas. Write-back dû
-/// sur la DoD, qui porte le même chiffre faux.
-/// **Aucun vert d'aucune barrière ne refermera jamais ce point** - seule cette
-/// déclaration le traite, et une déclaration de conformité partielle qui omet
-/// la non-conformité qu'on connaît n'est pas une déclaration.
+/// Aucune règle axe ne couvre 1.4.11, et axe-core en jsdom ne calcule aucun
+/// contraste : la seule barrière de ce point est la mesure au navigateur de
+/// `tests/e2e/pages-legales.spec.ts`, qui rougit désormais **dans les deux
+/// sens** - si la bordure disparaît, ou si cette page déclare une
+/// non-conformité que la mesure ne trouve plus.
 export default async function AccessibilitePage() {
   const societe = await lireIdentiteSociete();
 
@@ -106,17 +104,6 @@ export default async function AccessibilitePage() {
           Non-conformités
         </h3>
         <ul className="list-inside list-disc space-y-2">
-          <li>
-            <strong className="text-foreground">
-              Contraste des champs de saisie (critère 3.2 du RGAA, WCAG 1.4.11)
-            </strong>{" "}
-            : au repos, les champs de formulaire se distinguent de leur fond par
-            un aplat dont le contraste est de 1,11:1 sur une carte et de 1,05:1
-            à même la page, là où 3:1 est requis. La limite du champ n&apos;est
-            donc pas identifiable par le seul contraste. Le champ reste visible
-            au survol, au focus et en erreur, états qui portent une bordure
-            contrastée.
-          </li>
           <li>
             <strong className="text-foreground">
               Fonctionnalités dépendantes de JavaScript
@@ -211,10 +198,17 @@ export default async function AccessibilitePage() {
   );
 }
 
-/// La date de la déclaration est celle de sa rédaction, pas celle du rendu :
-/// un `new Date()` la ferait glisser toute seule et affirmerait que la
-/// conformité a été réévaluée un jour où personne n'a rien mesuré.
-const DATE_DECLARATION = "11 août 2026";
+/// La date de la déclaration est celle de l'**évaluation**, pas celle du rendu
+/// ni celle du merge : un `new Date()` la ferait glisser toute seule et
+/// affirmerait que la conformité a été réévaluée un jour où personne n'a rien
+/// mesuré. Si cette PR est mergée un autre jour, cette date ne bouge pas.
+///
+/// Portée au 2026-11-10, jour où la non-conformité de contraste des champs a
+/// été remesurée et retirée. **Une seule date**, comme le prescrit PLAN S4
+/// §2.3 : le format officiel distingue en principe l'établissement d'une
+/// déclaration de ses mises à jour, et cette question rejoint le point ouvert
+/// que T-V3-12 porte déjà sur les rubriques manquantes du format.
+const DATE_DECLARATION = "10 novembre 2026";
 
 const SOMMAIRE = [
   { id: "engagement", label: "Engagement" },

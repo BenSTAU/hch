@@ -126,9 +126,14 @@ describe("ConnexionView — retours d'un autre parcours", () => {
 //
 // Ce que cet audit-ci NE prouve PAS, et qu'il ne faut pas lui faire dire :
 // axe-core en jsdom ne calcule AUCUN contraste (pas de moteur de rendu) et ne
-// mesure aucun indicateur de focus. Les deux critères AA correspondants — dont
-// la bordure d'input à 1,06:1 arbitrée en T-V3-02 (note write-back 4) — restent
-// hors de sa portée, et le restent volontairement.
+// mesure aucun indicateur de focus. Les deux critères AA correspondants,
+// WCAG 1.4.11 et WCAG 2.4.7, restent hors de sa portée, et le restent
+// volontairement.
+//
+// ⚠️ Ce commentaire citait « la bordure d'input à 1,06:1 arbitrée en T-V3-02 »
+// comme un écart vivant. La revue T-B1-02 a rendu `border-input` à la
+// primitive le 2026-11-10, soit 3,45:1 : l'écart n'existe plus, et 1.4.11 est
+// désormais mesuré au navigateur par `tests/e2e/pages-legales.spec.ts`.
 describe("ConnexionView — audit jest-axe", () => {
   it("ne présente aucune violation au repos", async () => {
     const { container } = render(<ConnexionView />);

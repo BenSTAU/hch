@@ -96,8 +96,18 @@ export function TableForfaits({
                 </p>
               ) : null}
             </TableCell>
-            <TableCell>{formatDuree(forfait.duration)}</TableCell>
-            <TableCell>{formatPrixEuros(forfait.price)}</TableCell>
+            {/* Les deux colonnes courtes reposent le refus de retour à la
+                ligne que `TableCell` ne porte plus : « 60 min » et « 85,00 € »
+                cassés en deux se lisent comme deux valeurs. « 60 min » porte
+                une espace ordinaire et se casserait vraiment ; le prix est
+                déjà protégé par l'espace insécable d'`Intl`, et le refus est
+                posé quand même pour que les deux colonnes se tiennent. */}
+            <TableCell className="whitespace-nowrap">
+              {formatDuree(forfait.duration)}
+            </TableCell>
+            <TableCell className="whitespace-nowrap">
+              {formatPrixEuros(forfait.price)}
+            </TableCell>
             <TableCell>
               {/* Le gris seul ne distingue pas un forfait retiré de la vente
                   pour qui ne perçoit pas les contrastes de couleur

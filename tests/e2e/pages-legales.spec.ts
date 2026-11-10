@@ -250,18 +250,20 @@ test.describe("Déclaration d'accessibilité", () => {
     await page.goto("/accessibilite");
 
     await expect(page.getByText(/partiellement conforme/i)).toBeVisible();
-    // La bordure des champs, non conforme et assumée en faveur de la maquette.
-    // Aucune barrière ne la détecte : ni axe en jsdom (aucun contraste calculé)
-    // ni axe au navigateur (aucune règle pour 1.4.11). Cette page est le seul
-    // endroit du produit où elle est écrite.
-    // ⚠️ Attendait « 1,06:1 », chiffre hérité de la DoD et de la note (4) de la
-    // PR #17, que l'agent testeur a mesuré faux au navigateur : le fond du
-    // champ donne 1,11:1 sur une carte et 1,05:1 sur le fond de page. Oracle
-    // corrigé avec la page, write-back dû sur la DoD.
-    await expect(page.getByText(/1,11:1/)).toBeVisible();
-    await expect(page.getByText(/1,05:1/)).toBeVisible();
-    await expect(page.getByText(/1\.4\.11/)).toBeVisible();
-    await expect(page.getByText(/2\.4\.7/)).toBeVisible();
+    // ⚠️ Attendait les chiffres de la bordure des champs (1,11:1 et 1,05:1) et
+    // le critère 1.4.11. La revue T-B1-02 a rendu `border-input` à la
+    // primitive, donc cette non-conformité a été RETIRÉE de la déclaration et
+    // ces trois oracles figeaient un état disparu. Ce qui garde désormais le
+    // couple mesure / déclaration est le describe « ne peuvent pas diverger »
+    // ci-dessous, qui le fait dans les deux sens.
+    //
+    // Reste ici la non-conformité qui subsiste, et qui n'a rien à voir avec le
+    // contraste : les deux commandes qui dépendent de JavaScript.
+    const nonConformites = page.getByRole("region", {
+      name: "Contenus non accessibles",
+    });
+    await expect(nonConformites).toContainText("Sans JavaScript");
+    await expect(nonConformites).toContainText("2.4.7");
   });
 
   test("porte les voies de recours", async ({ page }) => {
@@ -272,19 +274,29 @@ test.describe("Déclaration d'accessibilité", () => {
 });
 
 /// Une déclaration de conformité partielle est le seul endroit du produit où un
-/// chiffre engage l'éditeur devant un tiers, et c'est le seul chiffre qu'aucune
-/// barrière ne recalculait : ni `jest-axe` (aucun contraste en jsdom) ni
-/// `@axe-core/playwright` (aucune règle axe ne couvre WCAG 1.4.11). Il était
-/// donc recopié depuis un commentaire de `src/components/ui/input.tsx`, lui-même
-/// recopié du vault.
+/// chiffre engage l'éditeur devant un tiers, et c'est le seul qu'aucune barrière
+/// ne recalcule : ni `jest-axe` (aucun contraste en jsdom) ni
+/// `@axe-core/playwright` (aucune règle axe ne couvre WCAG 1.4.11).
 ///
-/// Ces deux tests le mesurent DANS le navigateur, sur la surface où le champ est
-/// réellement posé.
-test.describe("Déclaration d'accessibilité - le chiffre publié est mesuré", () => {
-  /// Couleur de fond calculée du champ, et celle de la première surface opaque
-  /// derrière lui. La bordure au repos est `transparent` : la limite du champ
-  /// n'est donc rien d'autre que ce couple d'aplats.
-  async function aplatsDuChamp(page: import("@playwright/test").Page) {
+/// ⚠️ **Refondu à la revue T-B1-02, parce que le couple de tests d'avant pouvait
+/// rester VERT À TORT.** Il mesurait la non-conformité et comparait le chiffre
+/// publié aux **tokens**. Or la correction n'a pas déplacé un token : elle a
+/// changé la classe appliquée, `border-transparent` devenant `border-input`. Les
+/// deux aplats de fond lus par l'ancien helper étant inchangés, l'oracle de
+/// cohérence serait resté satisfait alors que la déclaration venait de devenir
+/// fausse par excès. Un oracle qui ne regarde pas la grandeur qui bouge ne garde
+/// rien.
+///
+/// Ce qui est gardé ici n'est donc plus un chiffre, c'est **l'accord entre la
+/// mesure et la déclaration**, dans les deux sens. Il survit à un futur
+/// renversement de l'arbitrage : si la bordure repart, le second test exige que
+/// la non-conformité revienne à l'écrit.
+test.describe("Déclaration d'accessibilité - mesure et déclaration ne peuvent pas diverger", () => {
+  /// Ce qui délimite le champ à l'écran, et la première surface opaque derrière
+  /// lui. Quand les quatre côtés sont peints, la limite est la bordure ; quand
+  /// elle est `transparent`, il ne reste que l'aplat de fond du champ. Le
+  /// helper rend les deux, donc il reste juste dans les deux régimes.
+  async function limiteDuChamp(page: import("@playwright/test").Page) {
     return page.evaluate(() => {
       const opaque = (couleur: string) =>
         couleur !== "transparent" && !couleur.startsWith("rgba(0, 0, 0, 0)");
@@ -297,8 +309,30 @@ test.describe("Déclaration d'accessibilité - le chiffre publié est mesuré", 
         surface = surface.parentElement;
       }
 
+      const style = getComputedStyle(champ);
+      const cotes = ["top", "right", "bottom", "left"].map((cote) => {
+        const couleur = style.getPropertyValue(`border-${cote}-color`);
+        const largeur = Number.parseFloat(
+          style.getPropertyValue(`border-${cote}-width`),
+        );
+        return {
+          cote,
+          couleur,
+          largeur,
+          peint: largeur > 0 && opaque(couleur),
+        };
+      });
+
+      const bordurePeinte = cotes.every((c) => c.peint);
+      const premier = cotes.find((c) => c.peint);
+
       return {
-        champ: getComputedStyle(champ).backgroundColor,
+        cotes,
+        bordurePeinte,
+        // ADR-012 §D4 parle des QUATRE côtés : une bordure partielle ne borne
+        // pas le champ, donc elle ne compte pas comme sa limite.
+        limite:
+          bordurePeinte && premier ? premier.couleur : style.backgroundColor,
         surface: surface
           ? getComputedStyle(surface).backgroundColor
           : "rgb(255, 255, 255)",
@@ -306,44 +340,57 @@ test.describe("Déclaration d'accessibilité - le chiffre publié est mesuré", 
     });
   }
 
-  test("la non-conformité 1.4.11 annoncée existe encore", async ({ page }) => {
-    await page.goto("/connexion");
-
-    const { champ, surface } = await aplatsDuChamp(page);
-    const mesure = ratioContraste(champ, surface);
-
-    // La déclaration affirme que la limite du champ n'est pas identifiable au
-    // contraste. Ce test rougit le jour où quelqu'un rend `border-input` au
-    // repos sans retirer la non-conformité de la page - une déclaration qui
-    // annonce un défaut corrigé est fausse dans l'autre sens.
-    expect(
-      mesure,
-      `contraste mesuré ${mesure.toFixed(2)}:1 entre ${champ} et ${surface}`,
-    ).toBeLessThan(3);
-  });
-
-  test("le ratio publié est celui que les tokens produisent", async ({
+  test("les quatre côtés de la bordure tiennent le 3:1 de RGAA 1.4.11", async ({
     page,
   }) => {
     await page.goto("/connexion");
-    const aplats = await aplatsDuChamp(page);
-    const mesure = ratioContraste(aplats.champ, aplats.surface);
+
+    const { cotes, surface } = await limiteDuChamp(page);
+
+    // L'écran de connexion est le seul que la SPEC §6.3.2 classe AA, et
+    // 1.4.11 est un critère AA : c'est la surface où ce test compte le plus.
+    expect(
+      cotes.filter((c) => !c.peint).map((c) => c.cote),
+      "côtés sans bordure peinte au repos",
+    ).toEqual([]);
+
+    for (const cote of cotes) {
+      const mesure = ratioContraste(cote.couleur, surface);
+      expect(
+        mesure,
+        `côté ${cote.cote} : ${mesure.toFixed(2)}:1 entre ${cote.couleur} et ${surface}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("la déclaration ne nomme le contraste des champs que si la mesure le trouve", async ({
+    page,
+  }) => {
+    await page.goto("/connexion");
+
+    const { limite, surface, bordurePeinte } = await limiteDuChamp(page);
+    const mesure = ratioContraste(limite, surface);
+    const conforme = mesure >= 3;
 
     await page.goto("/accessibilite");
-    const texte = (await page.getByText(/:1/).first().textContent()) ?? "";
-    const publie = texte.match(/(\d+,\d+):1/)?.[1];
-    expect(publie, "aucun ratio publié sur la déclaration").toBeDefined();
+    const nonConformites = page.getByRole("region", {
+      name: "Contenus non accessibles",
+    });
+    const nomme =
+      (await nonConformites
+        .getByText(/champs? (de saisie|de formulaire)/i)
+        .count()) > 0;
 
-    const declare = Number(publie!.replace(",", "."));
-
-    // Tolérance de 0,01 : c'est l'arrondi de l'affichage, pas une marge de
-    // confort. Le champ de connexion est posé sur `--card` (#ffffff), pas sur
-    // `--background` (#f8faf8) - deux surfaces qui ne donnent pas le même
-    // chiffre, et la déclaration n'en publie qu'un.
+    // Le seul oracle qui ne peut pas être vert à tort : il compare l'état
+    // MESURÉ du produit à ce que la page DÉCLARE, et il rougit dans les deux
+    // sens. Non-conformité réelle et non déclarée, ou déclarée et disparue,
+    // sont deux fautes symétriques pour un document opposable.
     expect(
-      Math.abs(declare - mesure),
-      `déclaré ${declare}:1, mesuré ${mesure.toFixed(2)}:1 entre ${aplats.champ} et ${aplats.surface}`,
-    ).toBeLessThanOrEqual(0.01);
+      nomme,
+      `limite ${bordurePeinte ? "bordée" : "sans bordure"} mesurée à ` +
+        `${mesure.toFixed(2)}:1 contre ${surface} : la déclaration ` +
+        `${conforme ? "ne doit plus" : "doit"} nommer le contraste des champs`,
+    ).toBe(!conforme);
   });
 });
 

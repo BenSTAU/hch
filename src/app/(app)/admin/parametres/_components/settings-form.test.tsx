@@ -529,3 +529,95 @@ describe("SettingsForm, d'où vient le jeton resoumis", () => {
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// Reprise de la pièce « champs », revue T-B1-02 du 2026-11-10. L'écart
+// relevé : `ChampTexte` figeait `aria-describedby` sur son seul emplacement
+// d'erreur, alors que cet écran doit AUSSI décrire la date de dernière
+// modification. La pièce est désormais ouverte, et cet écran est sa première
+// reprise.
+// ─────────────────────────────────────────────────────────────────────────
+
+describe("SettingsForm - la pièce « champs » décrit la date, pas seulement l'erreur", () => {
+  it("désigne l'emplacement d'erreur ET la ligne de méta", () => {
+    render(<SettingsForm settings={SETTINGS} />);
+
+    expect(screen.getByLabelText(NOM)).toHaveAttribute(
+      "aria-describedby",
+      "company.name-meta company.name-erreur",
+    );
+  });
+
+  it("fait porter la date par l'élément que le champ désigne", () => {
+    // La propriété qui compte : l'identifiant n'est pas seulement présent, il
+    // pointe sur l'élément qui porte vraiment la date. Un `aria-describedby`
+    // qui désigne un `id` absent n'annonce rien et rien ne le signale.
+    render(<SettingsForm settings={SETTINGS} />);
+
+    const decrits = (
+      screen.getByLabelText(NOM).getAttribute("aria-describedby") ?? ""
+    ).split(" ");
+
+    const porteurs = decrits.map((id) => document.getElementById(id));
+    expect(porteurs.every((element) => element !== null)).toBe(true);
+    expect(
+      porteurs.map((element) => element?.textContent ?? "").join(" "),
+    ).toMatch(/Modifié le/);
+  });
+
+  it("garde le marquage du refus ET la description de la date, ensemble", async () => {
+    // Régression la plus probable de cette reprise : `ChampTexte` dérive
+    // `aria-invalid` d'`erreurs`, et cet écran n'a pas de message par champ.
+    // Sans la prop `invalide`, le marquage du refus disparaîtrait en silence.
+    //
+    // Le describe « les champs que le refus désigne » garde déjà le marquage
+    // seul. Ce qui est neuf ici, et qu'aucun oracle ne tenait, c'est que les
+    // deux tiennent **en même temps** : un champ marqué doit continuer de
+    // désigner sa date, et un câblage qui écraserait l'un avec l'autre
+    // passerait les deux séries de tests prises séparément.
+    updateSettings.mockResolvedValue({
+      data: {
+        error: "Ces paramètres ont été modifiés entre-temps.",
+        invalidKeys: [],
+        staleKeys: ["company.name"],
+      },
+    });
+    const user = userEvent.setup();
+    render(<SettingsForm settings={SETTINGS} />);
+
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(NOM)).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      ),
+    );
+    expect(screen.getByLabelText(NOM)).toHaveAttribute(
+      "aria-describedby",
+      "company.name-meta company.name-erreur",
+    );
+  });
+
+  it("n'affiche aucun message par champ, le message reste global", () => {
+    // L'écran marque les lignes fautives SANS les nommer, au titre de
+    // RGAA 11.10 (`update-settings.ts`, commentaire du refus). L'emplacement
+    // d'erreur de la pièce existe donc, et reste vide.
+    //
+    // `getElementById` et non un sélecteur CSS : les clés d'`app_settings`
+    // portent un point, qu'un sélecteur lirait comme une classe.
+    render(<SettingsForm settings={SETTINGS} />);
+
+    for (const cle of ["company.name", "company.siret"]) {
+      const zone = document.getElementById(`${cle}-erreur`);
+      expect(zone).toBeInTheDocument();
+      expect(zone).toBeEmptyDOMElement();
+    }
+  });
+
+  it("ne présente aucune violation axe après la reprise", async () => {
+    const { container } = render(<SettingsForm settings={SETTINGS} />);
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
