@@ -25,8 +25,13 @@ import { seConnecter } from "../support/connexion";
 /// un.
 const ADMIN_EMAIL = "admin@homecyclhome.fr";
 
-/// Le forfait seedé dont la description est la plus longue, donc celui qui
-/// révèle le débordement le premier.
+/// Un forfait du seed dont la description est assez longue pour se replier.
+///
+/// ⚠️ Ce commentaire disait « la plus longue ». C'est faux, et relevé par
+/// l'agent testeur (T7) : 130 caractères contre 134 pour « Changement pneus »
+/// (`prisma/seed.ts:135-156`). Sans effet sur l'oracle, les trois descriptions
+/// du seed rendent 6 à 10 lignes à 375 px, soit un facteur 6 de marge sur le
+/// seuil. Le choix de celle-ci n'a donc rien de load-bearing.
 const FORFAIT = "Révision complète";
 
 function motDePasseAdmin(): string {
@@ -42,10 +47,19 @@ function motDePasseAdmin(): string {
   return password;
 }
 
-/// Nombre de lignes de texte réellement peintes, et non une hauteur comparée à
-/// une interligne calculée. Un `Range` sur le contenu rend un rectangle par
-/// fragment de ligne : c'est la mesure directe du repli, sans supposer la
-/// valeur de `line-height`.
+/// Nombre de **rectangles** que le contenu rend, et non une hauteur comparée à
+/// une interligne calculée : la mesure du repli sans supposer la valeur de
+/// `line-height`.
+///
+/// ⚠️ **Ce n'est le nombre de lignes QUE sur un contenu de texte homogène.**
+/// Le docstring annonçait « lignes de texte réellement peintes » ; l'agent
+/// testeur (T7) a mesuré qu'un `Range` rend un rectangle par **fragment**, et
+/// que les frontières d'éléments en créent : la cellule Statut, qui ne porte
+/// qu'une ligne dans un `Badge`, en rend **2**. Juste pour les deux usages
+/// d'ici, un paragraphe de texte pur et des cellules à nœud texte unique.
+/// **T-B1-07 est annoncé pour étendre ce fichier, et c'est là que ça
+/// coûtera** : ne pas appliquer ce helper à une cellule qui porte des
+/// éléments.
 function lignesDe(cible: Locator): Promise<number> {
   return cible.evaluate((element) => {
     const etendue = document.createRange();
@@ -80,20 +94,64 @@ test.describe("Catalogue des forfaits - le tableau en petite largeur", () => {
         "le tableau",
     ).toBeGreaterThan(1);
 
-    // Les deux colonnes courtes, durée puis prix. « 60 min » porte une espace
-    // ordinaire et se casserait sans le refus reposé sur la cellule ; le prix
-    // est gardé par l'espace insécable d'`Intl`, et on le vérifie quand même -
-    // c'est l'alignement des colonnes voisines que la revue demandait de ne
-    // pas perdre.
+    // Les deux colonnes courtes, durée puis prix : l'alignement des colonnes
+    // voisines, que la revue demandait de ne pas perdre.
+    //
+    // ⚠️ **Ces deux assertions sont vraies mais VIDES au HEAD**, mesuré par
+    // l'agent testeur (T6) : retirer `whitespace-nowrap` des deux `TableCell`
+    // de `table-forfaits.tsx` les laisse vertes. `TableHead` garde le refus
+    // (`src/components/ui/table.tsx`), donc la largeur min-content de la
+    // colonne est fixée par le libellé de tri, bien plus large que « 60 min » :
+    // la cellule mesure 76 px et une ligne de 375 px jusqu'à 240 px de
+    // fenêtre. Aucune largeur ne peut casser cette colonne. **Arbitrage en
+    // attente** : retirer ces assertions, ou réexaminer le `className` par
+    // colonne qu'elles prétendent garder. Elles ne sont pas fausses, donc
+    // l'exception « test fautif » n'est pas ouverte et rien n'est modifié ici.
+    const entetes = ligne.page().getByRole("columnheader");
     const cellules = ligne.getByRole("cell");
     for (const [index, nom] of [
-      [1, "durée"],
-      [2, "prix"],
+      [1, "Durée"],
+      [2, "Prix"],
     ] as const) {
+      // L'index est ancré sur l'en-tête : une colonne insérée déplaçait
+      // l'oracle en silence (agent testeur, T8).
+      await expect(
+        entetes.nth(index),
+        `la colonne ${String(index)} doit bien être « ${nom} »`,
+      ).toContainText(nom);
+
       expect(
         await lignesDe(cellules.nth(index)),
         `la colonne ${nom} ne doit pas se replier`,
       ).toBe(1);
     }
+  });
+
+  /// ⚠️ **Ajouté par l'agent testeur à la vérification du lot T-B1-02.** Le
+  /// test ci-dessus mesure le repli de la description, qui est le symptôme. La
+  /// propriété que la revue visait est le débordement du tableau, et elle se
+  /// mesure directement, sans dépendre de la longueur des descriptions du
+  /// seed : mesuré le 2026-11-10, le conteneur rend 876 px de contenu pour
+  /// 335 px de large quand `whitespace-nowrap` est hérité par les cellules, et
+  /// 335 pour 335 quand il ne l'est pas.
+  ///
+  /// 375 px porte l'oracle et c'est assumé : l'en-tête de tri garde
+  /// `whitespace-nowrap`, donc la largeur minimale du tableau est de 305 px et
+  /// il déborde de toute façon sous ~340 px, corrigé ou non. 375 px est la
+  /// largeur de référence du portage mobile.
+  test("le tableau ne déborde pas de sa largeur à 375 px", async ({ page }) => {
+    const mesure = await page
+      .locator('[data-slot="table-container"]')
+      .evaluate((conteneur) => ({
+        contenu: conteneur.scrollWidth,
+        visible: conteneur.clientWidth,
+      }));
+
+    expect(
+      mesure.contenu,
+      `le tableau rend ${mesure.contenu} px de contenu dans un conteneur de ` +
+        `${mesure.visible} px : une cellule refuse le retour à la ligne et ` +
+        "étire le tableau en poussant ses voisines",
+    ).toBeLessThanOrEqual(mesure.visible);
   });
 });

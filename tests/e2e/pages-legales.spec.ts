@@ -308,6 +308,19 @@ test.describe("Déclaration d'accessibilité - mesure et déclaration ne peuvent
       while (surface && !opaque(getComputedStyle(surface).backgroundColor)) {
         surface = surface.parentElement;
       }
+      // ⚠️ Ce helper repliait ici sur `rgb(255, 255, 255)` quand la remontée
+      // n'aboutissait pas. Relevé par l'agent testeur (T4) : le blanc est la
+      // surface la PLUS FAVORABLE au token `--input` (3,62:1, contre 3,45:1
+      // sur `--background` et 3,29:1 sur `--secondary`), donc l'oracle
+      // supposait la réponse qui l'arrange faute de mesure. Il échoue
+      // désormais. Code mort tant que `body` porte `bg-background`, et c'est
+      // justement pourquoi personne ne l'aurait vu s'armer.
+      if (!surface) {
+        throw new Error(
+          "aucune surface opaque derrière le champ : le contraste de sa " +
+            "bordure ne peut pas être mesuré",
+        );
+      }
 
       const style = getComputedStyle(champ);
       const cotes = ["top", "right", "bottom", "left"].map((cote) => {
@@ -333,9 +346,7 @@ test.describe("Déclaration d'accessibilité - mesure et déclaration ne peuvent
         // pas le champ, donc elle ne compte pas comme sa limite.
         limite:
           bordurePeinte && premier ? premier.couleur : style.backgroundColor,
-        surface: surface
-          ? getComputedStyle(surface).backgroundColor
-          : "rgb(255, 255, 255)",
+        surface: getComputedStyle(surface).backgroundColor,
       };
     });
   }
@@ -392,6 +403,101 @@ test.describe("Déclaration d'accessibilité - mesure et déclaration ne peuvent
         `${conforme ? "ne doit plus" : "doit"} nommer le contraste des champs`,
     ).toBe(!conforme);
   });
+
+  /// ⚠️ **Ajouté par l'agent testeur à la vérification du lot T-B1-02.** Les
+  /// deux tests ci-dessus ne mesurent qu'un seul champ, le premier de
+  /// `/connexion`. Trois régimes leur échappent, et ce test en ferme deux :
+  ///
+  ///   · `Input` est une primitive partagée, et un écran peut écraser sa
+  ///     bordure par son `className` - `cn()` fait gagner le dernier. Un
+  ///     `border-0` existe déjà ailleurs dans le dépôt ;
+  ///   · une page du périmètre déclaré pose ses champs sur une autre surface
+  ///     que la carte blanche de `/connexion`, et le ratio y est plus faible.
+  ///
+  /// Le troisième reste ouvert : les écrans sous session ne sont pas mesurés
+  /// ici. `/inscription` est le second écran que la SPEC §6.3.2 classe AA, et
+  /// le seul autre du périmètre à porter des champs sans session.
+  ///
+  /// Deux écarts volontaires avec le helper `limiteDuChamp` : ce test mesure
+  /// TOUS les champs de la page, et il échoue au lieu de supposer du blanc
+  /// quand aucune surface opaque ne se trouve derrière - supposer du blanc
+  /// retient la valeur la plus favorable au token `--input`.
+  for (const chemin of ["/connexion", "/inscription"] as const) {
+    test(`tous les champs de ${chemin} tiennent le 3:1 de RGAA 1.4.11`, async ({
+      page,
+    }) => {
+      await page.goto(chemin);
+
+      const champs = await page.evaluate(() => {
+        const opaque = (couleur: string) =>
+          couleur !== "transparent" && !couleur.startsWith("rgba(0, 0, 0, 0)");
+
+        return Array.from(document.querySelectorAll('[data-slot="input"]')).map(
+          (champ, rang) => {
+            let aieul: Element | null = champ.parentElement;
+            while (aieul && !opaque(getComputedStyle(aieul).backgroundColor)) {
+              aieul = aieul.parentElement;
+            }
+
+            const style = getComputedStyle(champ);
+            return {
+              // De quoi situer le champ fautif dans le rapport d'échec : un rang
+              // seul n'aide pas à le retrouver dans le formulaire.
+              repere:
+                champ.getAttribute("name") ??
+                champ.getAttribute("id") ??
+                `#${rang}`,
+              surface: aieul ? getComputedStyle(aieul).backgroundColor : null,
+              cotes: ["top", "right", "bottom", "left"].map((cote) => {
+                const couleur = style.getPropertyValue(`border-${cote}-color`);
+                const largeur = Number.parseFloat(
+                  style.getPropertyValue(`border-${cote}-width`),
+                );
+                // `peint` et non `largeur > 0` : `border-transparent` garde sa
+                // largeur, et `luminance()` lit `rgba(0, 0, 0, 0)` comme du NOIR
+                // OPAQUE, donc 21:1. Sans ce filtre le test est vert sur le
+                // régime même qu'il doit attraper - vérifié par exécution.
+                return {
+                  cote,
+                  couleur,
+                  largeur,
+                  peint: largeur > 0 && opaque(couleur),
+                };
+              }),
+            };
+          },
+        );
+      });
+
+      expect(
+        champs.length,
+        `aucun champ de saisie sur ${chemin}`,
+      ).toBeGreaterThan(0);
+
+      for (const champ of champs) {
+        expect(
+          champ.surface,
+          `aucune surface opaque derrière le champ ${champ.repere} : le ` +
+            "contraste de sa bordure n'est pas mesurable",
+        ).not.toBeNull();
+
+        for (const cote of champ.cotes) {
+          expect(
+            cote.peint,
+            `champ ${champ.repere}, côté ${cote.cote} sans bordure peinte au ` +
+              `repos : ${cote.largeur}px de ${cote.couleur}`,
+          ).toBe(true);
+
+          const mesure = ratioContraste(cote.couleur, champ.surface as string);
+          expect(
+            mesure,
+            `champ ${champ.repere}, côté ${cote.cote} : ${mesure.toFixed(2)}:1 ` +
+              `entre ${cote.couleur} et ${champ.surface}`,
+          ).toBeGreaterThanOrEqual(3);
+        }
+      }
+    });
+  }
 });
 
 /// Ratio de contraste WCAG 2.1, formule des Techniques G17/G18. Écrit ici plutôt
@@ -405,13 +511,30 @@ function ratioContraste(premiere: string, seconde: string): number {
 }
 
 function luminance(couleur: string): number {
-  const canaux = couleur
-    .match(/[\d.]+/g)
-    ?.slice(0, 3)
-    .map(Number);
-  if (!canaux || canaux.length < 3) {
+  const valeurs = couleur.match(/[\d.]+/g)?.map(Number);
+  if (!valeurs || valeurs.length < 3) {
     throw new Error(`couleur illisible : ${couleur}`);
   }
+
+  // ⚠️ **Le canal alpha était ignoré**, relevé par l'agent testeur (T5) : seuls
+  // les trois premiers nombres étaient lus, donc `rgba(0, 0, 0, 0)` se lisait
+  // comme du NOIR OPAQUE et rendait 21:1. L'agent l'a payé sur son propre
+  // test, vert sous `border-transparent`, le régime même qu'il devait
+  // attraper. Composer une couche semi-transparente sur son fond demanderait
+  // de connaître ce fond : cette formule n'a pas cette information, donc elle
+  // refuse plutôt que de calculer sur les mauvais canaux. Non atteignable
+  // aujourd'hui en thème clair, et c'est exactement le genre de filet qui ne
+  // sert qu'une fois, le jour où `bg-input/30` ou `bg-transparent` arrive sur
+  // la surface mesurée.
+  const alpha = valeurs[3];
+  if (alpha !== undefined && alpha < 1) {
+    throw new Error(
+      `couleur non opaque : ${couleur}. Le ratio WCAG se calcule entre deux ` +
+        "aplats opaques, pas sur une couche à composer.",
+    );
+  }
+
+  const canaux = valeurs.slice(0, 3);
 
   const [rouge, vert, bleu] = canaux.map((canal) => {
     const normalise = canal / 255;
