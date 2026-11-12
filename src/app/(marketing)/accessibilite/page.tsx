@@ -56,8 +56,9 @@ export default async function AccessibilitePage() {
             deux phrases ne pouvaient pas coexister. */}
         <p>
           Cette déclaration s&apos;applique au site public et à l&apos;espace
-          client de HomeCycl&apos;Home. L&apos;espace d&apos;administration,
-          réservé à l&apos;exploitant, en est exclu.
+          client de HomeCycl&apos;Home. L&apos;espace d&apos;administration et
+          l&apos;espace technicien, réservés à l&apos;exploitant, en sont
+          exclus.
         </p>
       </SectionLegale>
 
@@ -127,9 +128,17 @@ export default async function AccessibilitePage() {
           degré de preuve que le reste.
         </p>
         <ul className="list-inside list-disc space-y-1">
+          {/* ⚠️ Disait « sur tous les éléments interactifs », sans borne. Non
+              qualifiée, la phrase se lit comme une affirmation sur le produit
+              entier, et elle est fausse à ce titre : le champ de montant de la
+              modale de clôture, dans l'espace technicien, n'a ni limite ni
+              halo au focus clavier (mesuré, agent testeur T2). Bornée au
+              périmètre, elle redevient vraie et le reste même si l'espace
+              technicien dérive. */}
           <li>
             La visibilité du focus au clavier (WCAG 2.4.7) : un halo contrasté
-            est posé sur tous les éléments interactifs.
+            est posé sur les éléments interactifs du périmètre de cette
+            déclaration.
           </li>
           <li>
             Le contraste des textes sur les fonds colorés du parcours de
@@ -149,10 +158,19 @@ export default async function AccessibilitePage() {
             B8) : seule la page de paramètres société est livrée côté
             administration. Une déclaration ne décrit pas un artefact non
             écrit. */}
+        {/* ⚠️ L'espace technicien a été AJOUTÉ ici le 2026-11-12. Il n'était
+            nommé nulle part : ni dans le périmètre, ni hors de lui, et un
+            lecteur ne pouvait pas savoir s'il était couvert. Le motif qui
+            excluait déjà l'administration, « réservé à l'exploitant », vaut à
+            l'identique pour un outil de travail du technicien salarié. Relevé
+            par l'agent testeur (T2) sur un champ de la modale de clôture sans
+            limite ni halo de focus, mesuré au navigateur. Dans un document
+            opposable, une zone grise coûte plus cher qu'une exclusion
+            assumée. */}
         <p>
-          L&apos;espace d&apos;administration, réservé à l&apos;exploitant,
-          n&apos;est pas couvert par cette déclaration et n&apos;a fait
-          l&apos;objet d&apos;aucune évaluation.
+          L&apos;espace d&apos;administration et l&apos;espace technicien,
+          réservés à l&apos;exploitant, ne sont pas couverts par cette
+          déclaration et n&apos;ont fait l&apos;objet d&apos;aucune évaluation.
         </p>
       </SectionLegale>
 
