@@ -157,17 +157,41 @@ const FORFAITS = [
   },
 ] as const;
 
+/// Les catégories de produits, celles de la maquette A4. Aucune US ne les
+/// gère : elles sont posées ici, et l'administrateur en choisit une pour un
+/// produit, ou aucune (décision du 2026-10-16, T-B1-03). `icon` reste NULL,
+/// aucun écran ne l'affiche.
+const CATEGORIES = [
+  "Pneus",
+  "Chambres à air",
+  "Éclairage",
+  "Antivols",
+  "Accessoires",
+  "Consommables",
+] as const;
+
 /// Trois produits additionnels, vendus dans le même panier que le forfait :
 /// service et vente forment un acte commercial unique (Constitution §2.6).
 ///
 /// Libellés génériques, sans aucune marque : la maquette A4 montrait des
 /// produits de marques réelles, ce qui n'a pas sa place dans un dépôt qui
-/// bascule public. Le catalogue reste plat, `category_id` NULL : aucune US de
-/// la vague V3 ne consomme les catégories, elles se peuplent en V1 admin.
+/// bascule public. La catégorie n'est posée qu'à la CRÉATION du produit : sur
+/// une base existante, la reposer à chaque déploiement écraserait « aucune
+/// catégorie » choisi par l'administrateur.
 const PRODUITS = [
-  { label: "Chambre à air 700×35", price: "12.90", stock: 40 },
-  { label: "Antivol en U", price: "39.90", stock: 15 },
-  { label: "Paire de patins de frein", price: "9.90", stock: 60 },
+  {
+    label: "Chambre à air 700×35",
+    price: "12.90",
+    stock: 40,
+    categorie: "Chambres à air",
+  },
+  { label: "Antivol en U", price: "39.90", stock: 15, categorie: "Antivols" },
+  {
+    label: "Paire de patins de frein",
+    price: "9.90",
+    stock: 60,
+    categorie: "Consommables",
+  },
 ] as const;
 
 /// Configuration société. Les clés doivent PRÉEXISTER : `app_settings` est une
@@ -441,11 +465,11 @@ async function main() {
   });
   console.log(`technicien      ${TECHNICIEN.email} → zone ${ZONE.name}`);
 
-  // `services` et `products` n'ont aucune clé naturelle unique au
-  // dictionnaire : leur libellé n'est pas déclaré UNIQUE, et en inventer une
-  // serait un changement de modèle. L'idempotence passe donc par un test
-  // d'existence. Sans risque de course : le seed est séquentiel et Benjamin
-  // est seul sur la base.
+  // `services` et `products` n'ont aucune clé naturelle unique : leur libellé
+  // ne l'est que parmi les lignes ACTIVES (index partiels), ce qu'un `upsert`
+  // ne sait pas cibler. L'idempotence passe donc par un test d'existence, sur
+  // toutes les lignes, actives ou non. Sans risque de course : le seed est
+  // séquentiel.
   for (const forfait of FORFAITS) {
     const existant = await db.service.findFirst({
       where: { label: forfait.label },
@@ -456,12 +480,29 @@ async function main() {
   }
   console.log(`forfaits        ${FORFAITS.length} au catalogue`);
 
-  for (const produit of PRODUITS) {
+  // `label` est UNIQUE sur `product_categories` : un `upsert` par libellé,
+  // `update: {}`, établit sans rétablir. Une catégorie renommée en base serait
+  // recréée sous son ancien nom ; sans objet, aucun écran ne renomme.
+  const categories = new Map<string, number>();
+  for (const label of CATEGORIES) {
+    const categorie = await db.productCategory.upsert({
+      where: { label },
+      update: {},
+      create: { label },
+      select: { id: true },
+    });
+    categories.set(label, categorie.id);
+  }
+  console.log(`catégories      ${CATEGORIES.length} de produits`);
+
+  for (const { categorie, ...produit } of PRODUITS) {
     const existant = await db.product.findFirst({
       where: { label: produit.label },
     });
     if (!existant) {
-      await db.product.create({ data: produit });
+      await db.product.create({
+        data: { ...produit, categoryId: categories.get(categorie) ?? null },
+      });
     }
   }
   console.log(`produits        ${PRODUITS.length} au catalogue`);

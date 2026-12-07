@@ -58,6 +58,14 @@ export function cheminAdminForfait(id: number): string {
   return `/admin/forfaits/${String(id)}`;
 }
 
+/// Catalogue des produits additionnels - écran A4, `US-PRODUIT-LISTER`.
+export const CHEMIN_ADMIN_PRODUITS = "/admin/produits";
+export const CHEMIN_ADMIN_PRODUIT_NOUVEAU = "/admin/produits/nouveau";
+
+export function cheminAdminProduit(id: number): string {
+  return `/admin/produits/${String(id)}`;
+}
+
 /// Racine de l'espace « compte ». **Une seule racine par espace** : c'est ce
 /// préfixe que reprendra la fiche client, jamais `/profil`.
 export const CHEMIN_COMPTE = "/mon-compte";
@@ -98,3 +106,7 @@ export const CHEMIN_COMPTE_SUPPRIME = "/?compte=supprime";
 export const PARAM_PAGE = "page";
 export const PARAM_TRI = "tri";
 export const PARAM_SENS = "sens";
+
+/// Filtres de la liste des produits, conservés par le tri et la pagination.
+export const PARAM_CATEGORIE = "categorie";
+export const PARAM_RECHERCHE = "q";
