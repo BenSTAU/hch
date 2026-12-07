@@ -97,19 +97,24 @@ dont les permissions interdisent d'écrire le code qu'il teste.
 | Sortie | constats, tests, recommandations — **jamais de correction de code** |
 
 L'interdiction est appliquée par un hook `PreToolUse` déclaré dans
-`.claude/settings.json` — **pas dans le frontmatter de l'agent, qui n'est jamais
-lu**. Il couvre **`Bash` autant que `Write`/`Edit`** : un garde qui ne filtre que
-les outils d'écriture se contourne par une redirection shell. Chaque refus est
-journalisé dans `.claude/logs/` — un testeur qui tente de sortir de son périmètre
-est un signal.
+`.claude/settings.json`, sur **`Write`, `Edit`, `Bash` et `PowerShell`** : un
+garde qui ne filtre que les outils d'écriture se contourne par une redirection
+shell, et un second interpréteur non filtré annule le filtre du premier.
+`PowerShell` est refusé en bloc pendant la passe. Chaque refus est journalisé
+dans `.claude/logs/`, avec l'acteur : un testeur qui tente de sortir de son
+périmètre est un signal.
 
-Un hook de `settings.json` s'applique à toute la session et **ne distingue pas**
-le sous-agent de toi (`session_id`, `transcript_path`, `prompt_id` identiques).
-D'où la **sentinelle** : deux hooks sur `Task|Agent` posent puis retirent
-`.claude/.testeur-actif`, et le garde se retire d'emblée sans lui. La fenêtre où
-il mord est exactement celle où l'étape 6 t'interdit déjà d'écrire.
-**Fail-closed** : si le désarmement ne tourne pas, le garde reste actif et tes
-écritures sont bloquées — pénible mais visible, et c'est voulu.
+Le garde mord sur **deux signaux**. L'**identité** : les appels émis par le
+testeur portent `agent_type: "testeur"` dans le payload, et sont filtrés en
+toute circonstance. La **fenêtre** : la sentinelle `.claude/.testeur-actif`,
+posée au lancement du testeur (`PreToolUse` sur `Task|Agent`) et retirée à sa
+fin (`SubagentStop` du testeur), filtre aussi le fil principal. Le testeur part
+en asynchrone et te rend la main aussitôt : la fenêtre est ce qui tient
+l'étape 6. **Fail-closed** : garde introuvable ou sentinelle impossible à poser
+valent refus ; si le désarmement ne tourne pas, tes écritures restent bloquées,
+pénible mais visible, et c'est voulu. Le harnais
+`.claude/hooks/testeur-write-guard.test.sh` en éprouve la logique, seul un
+lancement réel prouve qu'il mord (`docs/external/claude-code-hooks.md`).
 
 > **Ce que le garde fait, et ce qu'il ne fait pas.** Il **borne l'accident et rend
 > l'intention visible**. Il n'arrête pas un agent décidé : le périmètre autorisé
