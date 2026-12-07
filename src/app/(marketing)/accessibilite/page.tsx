@@ -19,22 +19,20 @@ export const metadata: Metadata = {
 /// artefacts (audit V3, item 6) : c'est cette page-ci, et elle est la seule des
 /// trois portée par une obligation de forme.
 ///
-/// La bordure des champs de saisie a été arbitrée le 2026-08-08 en faveur de la
-/// maquette, au prix d'un écart connu à WCAG 1.4.11, pour 3:1 requis. Ni
-/// `jest-axe` ni `@axe-core/playwright` ne le signalent : axe-core en jsdom ne
-/// calcule aucun contraste, et aucune règle axe ne couvre 1.4.11.
+/// **La non-conformité de contraste des champs de saisie a été retirée le
+/// 2026-11-10.** Elle nommait l'absence de bordure au repos, avec ses chiffres
+/// (1,11:1 sur une carte, 1,05:1 sur le fond de page) ; la revue T-B1-02 a
+/// renversé cet arbitrage et `Input` porte à nouveau `border-input`, soit
+/// 3,45:1 là où 3:1 est requis (ADR-012 §D4, amendement du 2026-11-10).
+/// Déclarer en trop n'est pas neutre : une déclaration qui annonce un défaut
+/// corrigé est fausse dans l'autre sens, et c'est le seul chiffre du produit
+/// qui engage l'éditeur devant un tiers.
 ///
-/// 🐛 **Le ratio publié était faux**. La DoD T-V3-12 et la
-/// note (4) de la PR #17 écrivent « 1,06:1 », valeur qui ne correspond à aucune
-/// des deux surfaces réelles : le fond `secondary` du champ donne **1,11:1**
-/// sur une carte blanche et **1,05:1** sur le fond de page. Mesuré au
-/// navigateur par le test `pages-legales.spec.ts` « le ratio publié est celui
-/// que les tokens produisent », qui est resté rouge jusqu'à cette correction.
-/// La non-conformité, elle, est bien réelle dans les deux cas. Write-back dû
-/// sur la DoD, qui porte le même chiffre faux.
-/// **Aucun vert d'aucune barrière ne refermera jamais ce point** - seule cette
-/// déclaration le traite, et une déclaration de conformité partielle qui omet
-/// la non-conformité qu'on connaît n'est pas une déclaration.
+/// Aucune règle axe ne couvre 1.4.11, et axe-core en jsdom ne calcule aucun
+/// contraste : la seule barrière de ce point est la mesure au navigateur de
+/// `tests/e2e/pages-legales.spec.ts`, qui rougit désormais **dans les deux
+/// sens** - si la bordure disparaît, ou si cette page déclare une
+/// non-conformité que la mesure ne trouve plus.
 export default async function AccessibilitePage() {
   const societe = await lireIdentiteSociete();
 
@@ -58,8 +56,9 @@ export default async function AccessibilitePage() {
             deux phrases ne pouvaient pas coexister. */}
         <p>
           Cette déclaration s&apos;applique au site public et à l&apos;espace
-          client de HomeCycl&apos;Home. L&apos;espace d&apos;administration,
-          réservé à l&apos;exploitant, en est exclu.
+          client de HomeCycl&apos;Home. L&apos;espace d&apos;administration et
+          l&apos;espace technicien, réservés à l&apos;exploitant, en sont
+          exclus.
         </p>
       </SectionLegale>
 
@@ -106,26 +105,18 @@ export default async function AccessibilitePage() {
           Non-conformités
         </h3>
         <ul className="list-inside list-disc space-y-2">
-          <li>
-            <strong className="text-foreground">
-              Contraste des champs de saisie (critère 3.2 du RGAA, WCAG 1.4.11)
-            </strong>{" "}
-            : au repos, les champs de formulaire se distinguent de leur fond par
-            un aplat dont le contraste est de 1,11:1 sur une carte et de 1,05:1
-            à même la page, là où 3:1 est requis. La limite du champ n&apos;est
-            donc pas identifiable par le seul contraste. Le champ reste visible
-            au survol, au focus et en erreur, états qui portent une bordure
-            contrastée.
-          </li>
-          <li>
-            <strong className="text-foreground">
-              Fonctionnalités dépendantes de JavaScript
-            </strong>{" "}
-            : la navigation sur petit écran et le menu qui contient la
-            déconnexion s&apos;ouvrent par un composant interactif. Sans
-            JavaScript, ces deux commandes ne s&apos;ouvrent pas. Toutes les
-            pages restent atteignables et lisibles.
-          </li>
+          {NON_CONFORMITES.map((nonConformite) => (
+            <li
+              key={nonConformite.titre}
+              data-critere={nonConformite.critere ?? undefined}
+            >
+              <strong className="text-foreground">
+                {nonConformite.titre}
+                {nonConformite.critere ? ` (${nonConformite.critere})` : null}
+              </strong>{" "}
+              : {nonConformite.detail}
+            </li>
+          ))}
         </ul>
 
         <h3 className="mt-4 font-heading text-base font-bold text-foreground">
@@ -137,9 +128,17 @@ export default async function AccessibilitePage() {
           degré de preuve que le reste.
         </p>
         <ul className="list-inside list-disc space-y-1">
+          {/* ⚠️ Disait « sur tous les éléments interactifs », sans borne. Non
+              qualifiée, la phrase se lit comme une affirmation sur le produit
+              entier, et elle est fausse à ce titre : le champ de montant de la
+              modale de clôture, dans l'espace technicien, n'a ni limite ni
+              halo au focus clavier (mesuré, agent testeur T2). Bornée au
+              périmètre, elle redevient vraie et le reste même si l'espace
+              technicien dérive. */}
           <li>
             La visibilité du focus au clavier (WCAG 2.4.7) : un halo contrasté
-            est posé sur tous les éléments interactifs.
+            est posé sur les éléments interactifs du périmètre de cette
+            déclaration.
           </li>
           <li>
             Le contraste des textes sur les fonds colorés du parcours de
@@ -159,10 +158,19 @@ export default async function AccessibilitePage() {
             B8) : seule la page de paramètres société est livrée côté
             administration. Une déclaration ne décrit pas un artefact non
             écrit. */}
+        {/* ⚠️ L'espace technicien a été AJOUTÉ ici le 2026-11-12. Il n'était
+            nommé nulle part : ni dans le périmètre, ni hors de lui, et un
+            lecteur ne pouvait pas savoir s'il était couvert. Le motif qui
+            excluait déjà l'administration, « réservé à l'exploitant », vaut à
+            l'identique pour un outil de travail du technicien salarié. Relevé
+            par l'agent testeur (T2) sur un champ de la modale de clôture sans
+            limite ni halo de focus, mesuré au navigateur. Dans un document
+            opposable, une zone grise coûte plus cher qu'une exclusion
+            assumée. */}
         <p>
-          L&apos;espace d&apos;administration, réservé à l&apos;exploitant,
-          n&apos;est pas couvert par cette déclaration et n&apos;a fait
-          l&apos;objet d&apos;aucune évaluation.
+          L&apos;espace d&apos;administration et l&apos;espace technicien,
+          réservés à l&apos;exploitant, ne sont pas couverts par cette
+          déclaration et n&apos;ont fait l&apos;objet d&apos;aucune évaluation.
         </p>
       </SectionLegale>
 
@@ -211,10 +219,46 @@ export default async function AccessibilitePage() {
   );
 }
 
-/// La date de la déclaration est celle de sa rédaction, pas celle du rendu :
-/// un `new Date()` la ferait glisser toute seule et affirmerait que la
-/// conformité a été réévaluée un jour où personne n'a rien mesuré.
-const DATE_DECLARATION = "11 août 2026";
+/// La date de la déclaration est celle de l'**évaluation**, pas celle du rendu
+/// ni celle du merge : un `new Date()` la ferait glisser toute seule et
+/// affirmerait que la conformité a été réévaluée un jour où personne n'a rien
+/// mesuré. Si cette PR est mergée un autre jour, cette date ne bouge pas.
+///
+/// Portée au 2026-11-10, jour où la non-conformité de contraste des champs a
+/// été remesurée et retirée. **Une seule date**, comme le prescrit PLAN S4
+/// §2.3 : le format officiel distingue en principe l'établissement d'une
+/// déclaration de ses mises à jour, et cette question rejoint le point ouvert
+/// que T-V3-12 porte déjà sur les rubriques manquantes du format.
+const DATE_DECLARATION = "10 novembre 2026";
+
+/// Les non-conformités déclarées, en **donnée** et non en balisage.
+///
+/// Chaque entrée porte l'identifiant du critère qu'elle met en défaut, rendu à
+/// l'écran et exposé en `data-critere`. C'est cet attribut qu'interroge
+/// `tests/e2e/pages-legales.spec.ts` pour vérifier que la page déclare
+/// exactement ce que la mesure trouve.
+///
+/// ⚠️ L'oracle cherchait auparavant un **libellé** dans la prose. L'agent
+/// testeur a montré par injection que deux reformulations le contournaient
+/// (« zones de saisie », « champs du formulaire de connexion »), dans un sens
+/// comme dans l'autre : une non-conformité réelle redéclarée avec d'autres
+/// mots l'aurait fait rougir à tort. Un document opposable ne peut pas être
+/// gardé par une devinette sur sa propre prose.
+///
+/// `critere: null` quand aucun critère n'a été déterminé. La valeur ne
+/// s'invente pas ici : un numéro de critère faux dans une déclaration de
+/// conformité est pire qu'un numéro absent.
+const NON_CONFORMITES = [
+  {
+    critere: null,
+    titre: "Fonctionnalités dépendantes de JavaScript",
+    detail:
+      "la navigation sur petit écran et le menu qui contient la déconnexion " +
+      "s'ouvrent par un composant interactif. Sans JavaScript, ces deux " +
+      "commandes ne s'ouvrent pas. Toutes les pages restent atteignables et " +
+      "lisibles.",
+  },
+] as const;
 
 const SOMMAIRE = [
   { id: "engagement", label: "Engagement" },

@@ -20,12 +20,34 @@ import { cn } from "@/lib/utils";
 /// un écran ne peut pas le défaire par inadvertance. `id`, `aria-invalid` et
 /// `aria-describedby` sont retirés de la surface pour que la tentative échoue
 /// à la compilation plutôt qu'en silence.
+///
+/// La pièce est **ouverte** depuis la revue T-B1-02 : `idsDescription` et
+/// `invalide` laissent un écran ajouter ce que la pièce ne peut pas deviner.
+/// Les deux ne peuvent qu'ajouter, jamais retirer, et le verrou ci-dessus
+/// tient inchangé.
 type ChampCommun = {
   id: string;
   libelle: string;
   /// Les messages de validation du champ, vides quand il n'y en a pas. La
   /// liste, et non une chaîne : Zod rend un tableau par champ.
   erreurs: readonly string[];
+  /// Identifiants d'éléments qui décrivent AUSSI le contrôle, concaténés à
+  /// l'emplacement d'erreur. `aria-describedby` accepte une liste, et un écran
+  /// peut avoir une description que la pièce ne connaît pas : la date de
+  /// dernière modification de l'écran des paramètres, par exemple. Les
+  /// éléments désignés appartiennent à l'appelant, qui les rend lui-même.
+  idsDescription?: readonly string[];
+  /// Marque le contrôle invalide alors qu'aucun message ne l'accompagne.
+  ///
+  /// **Pourquoi cette prop existe** : un écran peut connaître une invalidité
+  /// que la pièce ne peut pas déduire d'`erreurs`. L'écran des paramètres
+  /// marque les lignes d'un refus de concurrence ou de valeur **sans les
+  /// nommer**, délibérément et au titre de RGAA 11.10
+  /// (`src/lib/actions/parametres/update-settings.ts`, commentaire du refus) :
+  /// le message qui dit quoi faire est global. Sans cette prop, adopter la
+  /// pièce effacerait ce marquage. **Ne pas la retirer comme redondante avec
+  /// `erreurs`** : elle couvre exactement le cas où il n'y a pas de message.
+  invalide?: boolean;
   /// Posée sur le conteneur, pas sur le contrôle - c'est la largeur du bloc
   /// que les mises en page en colonnes ont besoin de régler.
   className?: string;
@@ -37,14 +59,25 @@ function idErreur(id: string): string {
   return `${id}-erreur`;
 }
 
-function cablage(id: string, erreurs: readonly string[]) {
+function cablage(
+  id: string,
+  erreurs: readonly string[],
+  idsDescription: readonly string[] = [],
+  invalide = false,
+) {
   return {
     id,
     // `undefined` et non `false` : l'attribut doit disparaître du DOM quand le
     // champ est sain, `aria-invalid="false"` étant une affirmation de plus à
     // relire pour les lecteurs d'écran.
-    "aria-invalid": erreurs.length > 0 || undefined,
-    "aria-describedby": idErreur(id),
+    //
+    // Le `||` ne peut qu'AJOUTER une affirmation : `invalide={false}` sur un
+    // champ porteur d'erreurs donne toujours `true`, donc la prop n'ouvre
+    // aucune voie pour éteindre le marquage.
+    "aria-invalid": erreurs.length > 0 || invalide || undefined,
+    // L'emplacement d'erreur passe EN DERNIER : c'est le seul des descripteurs
+    // qui dise quoi corriger, et il est annoncé dans l'ordre de la liste.
+    "aria-describedby": [...idsDescription, idErreur(id)].join(" "),
   } as const;
 }
 
@@ -54,7 +87,9 @@ function Enveloppe({
   erreurs,
   className,
   children,
-}: ChampCommun & { children: ReactNode }) {
+}: Omit<ChampCommun, "idsDescription" | "invalide"> & {
+  children: ReactNode;
+}) {
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       <Label htmlFor={id}>{libelle}</Label>
@@ -73,6 +108,8 @@ export function ChampTexte({
   id,
   libelle,
   erreurs,
+  idsDescription,
+  invalide,
   className,
   ...controle
 }: ChampCommun & Omit<ComponentProps<typeof Input>, PropsControle>) {
@@ -83,7 +120,10 @@ export function ChampTexte({
       erreurs={erreurs}
       className={className}
     >
-      <Input {...controle} {...cablage(id, erreurs)} />
+      <Input
+        {...controle}
+        {...cablage(id, erreurs, idsDescription, invalide)}
+      />
     </Enveloppe>
   );
 }
@@ -92,6 +132,8 @@ export function ChampZoneTexte({
   id,
   libelle,
   erreurs,
+  idsDescription,
+  invalide,
   className,
   ...controle
 }: ChampCommun & Omit<ComponentProps<typeof Textarea>, PropsControle>) {
@@ -102,7 +144,10 @@ export function ChampZoneTexte({
       erreurs={erreurs}
       className={className}
     >
-      <Textarea {...controle} {...cablage(id, erreurs)} />
+      <Textarea
+        {...controle}
+        {...cablage(id, erreurs, idsDescription, invalide)}
+      />
     </Enveloppe>
   );
 }

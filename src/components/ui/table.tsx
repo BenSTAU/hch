@@ -85,12 +85,18 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   );
 }
 
+/// ⚠️ **Écart assumé avec la primitive shadcn** : pas de `whitespace-nowrap`
+/// ici. `white-space` est héritée, donc le posé sur la cellule gagnait contre
+/// la largeur maximale d'un paragraphe placé dedans, et une cellule de texte
+/// long étirait le tableau en poussant ses voisines. Les colonnes courtes
+/// (durée, prix, montant) reposent le refus au cas par cas ; `TableHead` le
+/// garde, le libellé de tri ne se casse jamais. Arbitré à la revue T-B1-02.
 function TableCell({ className, ...props }: React.ComponentProps<"td">) {
   return (
     <td
       data-slot="table-cell"
       className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
+        "p-2 align-middle [&:has([role=checkbox])]:pr-0",
         className,
       )}
       {...props}

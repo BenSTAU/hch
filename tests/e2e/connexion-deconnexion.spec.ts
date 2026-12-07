@@ -433,7 +433,7 @@ test.describe("accueil et session - surface publique", () => {
 /// « Se déconnecter » ; `US-COMPTE-DECONNECTER` §Contexte le place désormais
 /// dans le menu utilisateur, qui n'existe dans le DOM qu'une fois ouvert. Le
 /// déclencheur du menu est le marqueur équivalent, et il porte le nom de la
-/// personne — donc un signal plus fort que le précédent, pas plus faible.
+/// personne, donc un signal plus fort que le précédent, pas plus faible.
 ///
 /// Assertions `toHaveCount` et non un `count()` comparé après coup : les
 /// premières réessaient jusqu'au délai imparti, la seconde photographie le DOM
@@ -514,10 +514,15 @@ test.describe("accessibilité outillée", () => {
   /// ⚠️ Ce qu'il n'apporte PAS, et qu'il ne faut pas lui faire dire - vérifié
   /// règle par règle : **WCAG 1.4.11** (contraste
   /// non-textuel) et **WCAG 2.4.7** (focus visible) ne correspondent à aucune
-  /// règle axe-core sous ces tags. La bordure d'input à 1,06:1 arbitrée en
-  /// T-V3-02 (note write-back 4) n'est donc vue par aucun des audits de cette
-  /// barrière. Ces tests verts ne referment pas cette note, ils ne la
-  /// regardent pas - c'est la déclaration RGAA de T-V3-12 qui l'assumera.
+  /// règle axe-core sous ces tags. Ces tests verts ne disent donc rien de ces
+  /// deux critères, sur l'écran que la SPEC §6.3.2 est seule à classer AA.
+  ///
+  /// ⚠️ Ce commentaire renvoyait à « la bordure d'input à 1,06:1 arbitrée en
+  /// T-V3-02 » comme à une note ouverte que la déclaration RGAA assumerait. La
+  /// revue T-B1-02 a rendu `border-input` à la primitive le 2026-11-10, soit
+  /// 3,45:1 : la non-conformité a quitté la déclaration, et 1.4.11 est mesuré
+  /// au navigateur par `tests/e2e/pages-legales.spec.ts`, qui rougit dans les
+  /// deux sens. 2.4.7, lui, n'a toujours aucune barrière.
   ///
   /// `wcag21a` / `wcag21aa` inclus : le RGAA 4.1 transpose WCAG **2.1**, et les
   /// seuls tags `wcag2*` laisseraient hors du champ `autocomplete-valid`, qui

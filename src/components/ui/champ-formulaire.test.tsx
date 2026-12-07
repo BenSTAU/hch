@@ -296,3 +296,194 @@ describe("champ-formulaire, le message d'erreur est atteignable", () => {
     expect(decrit).toHaveTextContent("Renseignez un montant");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// Ouverture de la pièce, revue T-B1-02 du 2026-11-10 : `idsDescription` et
+// `invalide`. L'arbitrage dit « elle accepte des descriptions
+// supplémentaires et les concatène à son identifiant d'erreur, le verrou
+// d'accessibilité restant en place » - les deux moitiés sont testées, dont
+// la seconde, qui est celle qu'un refactor fera sauter.
+// ─────────────────────────────────────────────────────────────────────────
+
+describe("champ-formulaire, descriptions supplémentaires", () => {
+  it("concatène les identifiants fournis à son emplacement d'erreur", () => {
+    render(
+      <ChampTexte
+        id="company.phone"
+        libelle="Téléphone affiché aux clients"
+        erreurs={[]}
+        idsDescription={["company.phone-meta"]}
+      />,
+    );
+
+    expect(
+      screen.getByLabelText("Téléphone affiché aux clients"),
+    ).toHaveAttribute(
+      "aria-describedby",
+      "company.phone-meta company.phone-erreur",
+    );
+  });
+
+  it("place l'emplacement d'erreur en dernier", () => {
+    // L'ordre de la liste est l'ordre d'annonce. Le message de validation est
+    // le seul descripteur qui dise quoi corriger : il passe en dernier pour
+    // être la dernière chose entendue.
+    render(
+      <ChampTexte
+        id="label"
+        libelle="Nom du forfait"
+        erreurs={["Le nom est requis"]}
+        idsDescription={["aide-1", "aide-2"]}
+      />,
+    );
+
+    expect(
+      screen
+        .getByLabelText("Nom du forfait")
+        .getAttribute("aria-describedby")
+        ?.split(" "),
+    ).toEqual(["aide-1", "aide-2", "label-erreur"]);
+  });
+
+  it("ne change rien quand l'appelant n'en fournit aucun", () => {
+    render(<ChampTexte id="label" libelle="Nom du forfait" erreurs={[]} />);
+
+    expect(screen.getByLabelText("Nom du forfait")).toHaveAttribute(
+      "aria-describedby",
+      "label-erreur",
+    );
+  });
+
+  it("garde son emplacement d'erreur même si l'appelant tente de le remplacer", () => {
+    // Le verrou, sous sa forme la plus probable après l'ouverture : un écran
+    // qui croit que `idsDescription` REMPLACE le câblage au lieu de s'y
+    // ajouter. L'identifiant d'erreur ne doit jamais pouvoir sortir de la
+    // liste.
+    render(
+      <ChampTexte
+        id="label"
+        libelle="Nom du forfait"
+        erreurs={["Le nom est requis"]}
+        idsDescription={["une-autre-zone"]}
+        {...propsRetirees}
+      />,
+    );
+
+    const decrit =
+      screen
+        .getByLabelText("Nom du forfait")
+        .getAttribute("aria-describedby") ?? "";
+    expect(decrit.split(" ")).toContain("label-erreur");
+  });
+
+  it("tient la même règle sur la zone de texte", () => {
+    render(
+      <ChampZoneTexte
+        id="description"
+        libelle="Description"
+        erreurs={[]}
+        idsDescription={["description-aide"]}
+      />,
+    );
+
+    expect(screen.getByLabelText("Description")).toHaveAttribute(
+      "aria-describedby",
+      "description-aide description-erreur",
+    );
+  });
+});
+
+describe("champ-formulaire, invalidité sans message", () => {
+  it("marque le contrôle quand l'écran le déclare invalide sans erreur", () => {
+    // Le cas de l'écran des paramètres : le refus de concurrence désigne des
+    // lignes SANS les nommer (RGAA 11.10, cf. `update-settings.ts`), donc la
+    // pièce ne peut pas déduire l'invalidité d'`erreurs`.
+    render(
+      <ChampTexte
+        id="company.phone"
+        libelle="Téléphone affiché aux clients"
+        erreurs={[]}
+        invalide
+      />,
+    );
+
+    expect(
+      screen.getByLabelText("Téléphone affiché aux clients"),
+    ).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("n'affirme rien quand ni erreur ni invalidité", () => {
+    render(
+      <ChampTexte
+        id="label"
+        libelle="Nom du forfait"
+        erreurs={[]}
+        invalide={false}
+      />,
+    );
+
+    expect(screen.getByLabelText("Nom du forfait")).not.toHaveAttribute(
+      "aria-invalid",
+    );
+  });
+
+  it("ne permet pas d'ÉTEINDRE le marquage d'un champ en erreur", () => {
+    // La prop ne peut qu'ajouter. Si elle devenait la source unique de
+    // `aria-invalid`, un `invalide={false}` effacerait le marquage d'un champ
+    // porteur de messages - exactement ce que le verrou interdit.
+    render(
+      <ChampTexte
+        id="label"
+        libelle="Nom du forfait"
+        erreurs={["Le nom est requis"]}
+        invalide={false}
+      />,
+    );
+
+    expect(screen.getByLabelText("Nom du forfait")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+  });
+
+  it("rend l'emplacement d'erreur vide, et le contrôle le désigne quand même", () => {
+    // Conséquence assumée de l'adoption par un écran sans message par champ :
+    // la zone existe, elle est vide, et `aria-describedby` la désigne. Elle
+    // doit rester DANS LE FLUX pour qu'un message futur soit annoncé.
+    //
+    // `getElementById` et non un sélecteur CSS : les clés d'`app_settings`
+    // portent un point, qu'un sélecteur lirait comme une classe.
+    render(
+      <ChampTexte
+        id="company.phone"
+        libelle="Téléphone affiché aux clients"
+        erreurs={[]}
+        invalide
+        idsDescription={["company.phone-meta"]}
+      />,
+    );
+
+    const zone = document.getElementById("company.phone-erreur");
+    expect(zone).toBeInTheDocument();
+    expect(zone).toBeEmptyDOMElement();
+  });
+});
+
+describe("champ-formulaire, audit outillé de la pièce ouverte", () => {
+  it("ne présente aucune violation axe, invalide sans message", async () => {
+    const { container } = render(
+      <>
+        <ChampTexte
+          id="company.phone"
+          libelle="Téléphone affiché aux clients"
+          erreurs={[]}
+          invalide
+          idsDescription={["company.phone-meta"]}
+        />
+        <span id="company.phone-meta">Modifié le 10/11/2026 09:00 UTC</span>
+      </>,
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});

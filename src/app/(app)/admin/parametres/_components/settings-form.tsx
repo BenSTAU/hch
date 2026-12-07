@@ -5,8 +5,7 @@ import { useEffect, useRef } from "react";
 
 import { updateSettings } from "@/lib/actions/parametres/update-settings";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { ChampTexte } from "@/components/ui/champ-formulaire";
 
 /// Une ligne d'`app_settings` telle qu'elle traverse la frontière serveur vers
 /// client. `updatedAt` arrive en ISO : la page ne peut pas la formater pour un
@@ -34,6 +33,13 @@ const DATE_FORMAT = new Intl.DateTimeFormat("fr-FR", {
   timeStyle: "short",
   timeZone: "UTC",
 });
+
+/// L'élément qui porte la date de dernière modification. L'écran le rend et en
+/// possède l'identifiant ; `ChampTexte` ne fait que le désigner en plus de son
+/// propre emplacement d'erreur.
+function idMeta(cle: string): string {
+  return `${cle}-meta`;
+}
 
 /// Traduit le `value_type` en indices de saisie. Purement ergonomique - la
 /// validation qui compte vit dans `validateSettingValue`, côté serveur, parce
@@ -133,22 +139,23 @@ export function SettingsForm({ settings }: { settings: SettingField[] }) {
 
       {settings.map((setting) => (
         <div key={setting.key} className="flex flex-col gap-2">
-          {/* La clé sert de label quand `description` est NULL : elle est
+          {/* La clé sert de libellé quand `description` est NULL : elle est
               laide, mais un champ sans label est inutilisable au lecteur
-              d'écran (RGAA 11.1). */}
-          <Label htmlFor={setting.key}>
-            {setting.description ?? setting.key}
-          </Label>
-          <Input
+              d'écran (RGAA 11.1).
+
+              `erreurs` est vide par construction : ce formulaire marque les
+              lignes fautives sans les nommer (cf. le refus dans
+              `update-settings.ts`), d'où `invalide` et non un message. */}
+          <ChampTexte
             id={setting.key}
+            libelle={setting.description ?? setting.key}
+            erreurs={[]}
+            invalide={
+              invalidKeys.has(setting.key) || staleKeys.has(setting.key)
+            }
+            idsDescription={[idMeta(setting.key)]}
             name={setting.key}
             defaultValue={setting.value ?? ""}
-            aria-invalid={
-              invalidKeys.has(setting.key) ||
-              staleKeys.has(setting.key) ||
-              undefined
-            }
-            aria-describedby={`${setting.key}-meta`}
             {...inputAttributes(setting.valueType)}
           />
           {/* La clé technique (`company.email`) n'apparaît PAS à l'écran :
@@ -161,7 +168,7 @@ export function SettingsForm({ settings }: { settings: SettingField[] }) {
               Ne subsiste que la date, qui est l'information que
               US-SOCIETE-AFFICHER motive : « vérifier qu'elles sont à jour ». */}
           <span
-            id={`${setting.key}-meta`}
+            id={idMeta(setting.key)}
             className="text-xs text-muted-foreground"
           >
             Modifié le{" "}
