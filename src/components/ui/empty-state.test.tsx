@@ -9,7 +9,7 @@ import { render, screen } from "@testing-library/react";
 
 import { Button } from "@/components/ui/button";
 
-import { EtatVide } from "./etat-vide";
+import { EtatVide } from "./empty-state";
 
 describe("EtatVide", () => {
   it("annonce le titre comme un paragraphe, pas comme un titre de section", () => {

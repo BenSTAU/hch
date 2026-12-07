@@ -4,7 +4,7 @@
 //
 // Fichier promis par le plan validé de T-B1-01 et absent du livré, relevé par
 // la session vérificatrice (constat É1, puis F4 point 3). Le module était
-// couvert de biais par `coquille-espace-admin.test.tsx`, qui rend le composant
+// couvert de biais par `admin-shell.test.tsx`, qui rend le composant
 // et vérifie les deux entrées livrées.
 //
 // Ce qu'un oracle direct ajoute, et qui compte pour les onze écrans à venir :

@@ -6,10 +6,10 @@ import { SIGNUP_ACKNOWLEDGED_MESSAGE } from "@/lib/validations/auth";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 
 export const metadata: Metadata = {
-  title: "Vérifiez votre email — HomeCycl'Home",
+  title: "Vérifiez votre email - HomeCycl'Home",
 };
 
-/// Écran de sortie **unique** des trois issues de l'inscription — email libre,
+/// Écran de sortie **unique** des trois issues de l'inscription : email libre,
 /// compte existant non activé, compte existant déjà activé.
 ///
 /// La SPEC en décrit deux (« Vérifiez votre email » au nominal,

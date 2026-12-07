@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 import { NAV_ADMIN } from "./admin-navigation";
-import { CoquilleEspaceAdmin } from "./coquille-espace-admin";
+import { CoquilleEspaceAdmin } from "./admin-shell";
 
 describe("CoquilleEspaceAdmin", () => {
   it("rend le contenu de la page qu'elle enveloppe", () => {

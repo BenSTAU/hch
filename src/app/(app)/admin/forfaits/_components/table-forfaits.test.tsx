@@ -159,7 +159,7 @@ describe("TableForfaits, l'URL écrite est celle que la page relit", () => {
   // cesserait simplement de fonctionner. Ce test ferme la boucle : ce que le
   // tableau ÉCRIT dans le lien est relu par le lecteur de la page.
   //
-  // Les tests livrés de `tri-colonne.test.tsx` passent des noms arbitraires
+  // Les tests livrés de `sortable-header.test.tsx` passent des noms arbitraires
   // (`order`, `dir`) : ils prouvent que la prop est honorée, pas que la
   // convention des deux bouts coïncide.
   it("produit un lien que `lireTriForfaits` sait relire", () => {

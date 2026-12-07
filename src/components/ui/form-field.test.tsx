@@ -12,7 +12,7 @@ import type { ComponentProps } from "react";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-import { ChampTexte, ChampZoneTexte } from "./champ-formulaire";
+import { ChampTexte, ChampZoneTexte } from "./form-field";
 
 describe("ChampTexte, étiquetage", () => {
   it("lie le label au contrôle par son `id`", () => {
@@ -135,7 +135,7 @@ describe("ChampZoneTexte", () => {
   });
 });
 
-describe("champ-formulaire, audit outillé", () => {
+describe("form-field, audit outillé", () => {
   it("ne présente aucune violation axe, champ sain", async () => {
     const { container } = render(
       <ChampTexte id="label" libelle="Nom du forfait" erreurs={[]} />,
@@ -171,7 +171,7 @@ const propsRetirees = {
   "aria-describedby": "une-autre-zone",
 } as unknown as Partial<ComponentProps<typeof ChampTexte>>;
 
-describe("champ-formulaire, le câblage gagne contre l'appelant", () => {
+describe("form-field, le câblage gagne contre l'appelant", () => {
   // ⚠️ **La propriété centrale de la pièce, et elle n'était pas testée.**
   //
   // Le module revendique que le câblage est appliqué APRÈS les props de
@@ -274,7 +274,7 @@ describe("champ-formulaire, le câblage gagne contre l'appelant", () => {
   });
 });
 
-describe("champ-formulaire, le message d'erreur est atteignable", () => {
+describe("form-field, le message d'erreur est atteignable", () => {
   it("relie le contrôle à l'élément qui porte vraiment le message", () => {
     // `aria-describedby` peut pointer sur un `id` absent sans que rien ne le
     // signale : le lecteur d'écran n'annonce alors rien. Le test livré vérifie
@@ -305,7 +305,7 @@ describe("champ-formulaire, le message d'erreur est atteignable", () => {
 // la seconde, qui est celle qu'un refactor fera sauter.
 // ─────────────────────────────────────────────────────────────────────────
 
-describe("champ-formulaire, descriptions supplémentaires", () => {
+describe("form-field, descriptions supplémentaires", () => {
   it("concatène les identifiants fournis à son emplacement d'erreur", () => {
     render(
       <ChampTexte
@@ -393,7 +393,7 @@ describe("champ-formulaire, descriptions supplémentaires", () => {
   });
 });
 
-describe("champ-formulaire, invalidité sans message", () => {
+describe("form-field, invalidité sans message", () => {
   it("marque le contrôle quand l'écran le déclare invalide sans erreur", () => {
     // Le cas de l'écran des paramètres : le refus de concurrence désigne des
     // lignes SANS les nommer (RGAA 11.10, cf. `update-settings.ts`), donc la
@@ -469,7 +469,7 @@ describe("champ-formulaire, invalidité sans message", () => {
   });
 });
 
-describe("champ-formulaire, audit outillé de la pièce ouverte", () => {
+describe("form-field, audit outillé de la pièce ouverte", () => {
   it("ne présente aucune violation axe, invalide sans message", async () => {
     const { container } = render(
       <>

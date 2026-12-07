@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { ActivationView } from "./_components/activation-view";
 
 export const metadata: Metadata = {
-  title: "Activation — HomeCycl'Home",
+  title: "Activation - HomeCycl'Home",
 };
 
 /// Asynchrone parce qu'elle lit `searchParams`, que Next 16 type en `Promise`.

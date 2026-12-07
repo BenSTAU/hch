@@ -86,7 +86,7 @@ export const CHEMIN_COMPTE_SUPPRIME = "/?compte=supprime";
 ///
 /// Ils vivent ici pour la même raison que les chemins : des chaînes nues que le
 /// serveur lit et que le navigateur écrit. Et ils vivent ici **et pas dans
-/// `components/ui/`** : `pagination.tsx` et `tri-colonne.tsx` les codaient en
+/// `components/ui/`** : `pagination.tsx` et `sortable-header.tsx` les codaient en
 /// dur, ce qui faisait échouer le test mental de `04-folder-structure` §8.1,
 /// « si je copie ce composant dans un autre projet, il marche tel quel ».
 /// Ces composants les reçoivent désormais en props, **sans défaut** : un défaut

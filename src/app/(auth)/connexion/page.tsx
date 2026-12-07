@@ -5,7 +5,7 @@ import { safeNextPath } from "@/lib/auth/next-path";
 import { ConnexionView } from "./_components/connexion-view";
 
 export const metadata: Metadata = {
-  title: "Connexion — HomeCycl'Home",
+  title: "Connexion - HomeCycl'Home",
 };
 
 /// Page asynchrone depuis T-J0-05 : elle lit le `next=` que `src/proxy.ts`
@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 /// La destination est validée **ici aussi**, en plus de la Server Action. Ce
 /// n'est pas redondant : filtrer au rendu évite qu'une valeur hostile traverse
 /// jusqu'au navigateur, et l'action reste seule responsable de sa propre
-/// sécurité — elle est appelable sans jamais passer par cette page.
+/// sécurité : elle est appelable sans jamais passer par cette page.
 export default async function ConnexionPage({
   searchParams,
 }: {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { CoquilleEspaceAdmin } from "@/components/layouts/coquille-espace-admin";
+import { CoquilleEspaceAdmin } from "@/components/layouts/admin-shell";
 
 /// Segment de la configuration société. Même motif que le segment des
 /// forfaits : la coquille ici, la garde dans la page.
