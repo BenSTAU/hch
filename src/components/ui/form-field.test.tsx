@@ -12,7 +12,7 @@ import type { ComponentProps } from "react";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-import { ChampTexte, ChampZoneTexte } from "./form-field";
+import { ChampSelection, ChampTexte, ChampZoneTexte } from "./form-field";
 
 describe("ChampTexte, étiquetage", () => {
   it("lie le label au contrôle par son `id`", () => {
@@ -482,6 +482,87 @@ describe("form-field, audit outillé de la pièce ouverte", () => {
         />
         <span id="company.phone-meta">Modifié le 10/11/2026 09:00 UTC</span>
       </>,
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe("ChampSelection, la relation à choisir", () => {
+  // Premier sélecteur du patron (T-B1-03, la catégorie d'un produit). Un
+  // `<select>` natif : le même câblage que les deux autres types, sans
+  // JavaScript, et le sélecteur du système sur mobile.
+  const OPTIONS = [
+    { valeur: "", libelle: "Aucune catégorie" },
+    { valeur: "4", libelle: "Antivols" },
+    { valeur: "5", libelle: "Pneus" },
+  ];
+
+  it("étiquette un `<select>` natif et rend ses options dans l'ordre", () => {
+    render(
+      <ChampSelection
+        id="categoryId"
+        libelle="Catégorie"
+        erreurs={[]}
+        options={OPTIONS}
+        name="categoryId"
+        defaultValue="4"
+      />,
+    );
+
+    const champ = screen.getByLabelText("Catégorie");
+    expect(champ.tagName).toBe("SELECT");
+    expect(champ).toHaveValue("4");
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Aucune catégorie", "Antivols", "Pneus"]);
+  });
+
+  it("porte le même câblage d'erreur que les autres types", () => {
+    render(
+      <ChampSelection
+        id="categoryId"
+        libelle="Catégorie"
+        erreurs={["Catégorie invalide"]}
+        idsDescription={["aide-categorie"]}
+        options={OPTIONS}
+      />,
+    );
+
+    const champ = screen.getByLabelText("Catégorie");
+    expect(champ).toHaveAttribute("aria-invalid", "true");
+    expect(champ).toHaveAttribute(
+      "aria-describedby",
+      "aide-categorie categoryId-erreur",
+    );
+    expect(champ).toHaveAccessibleDescription("Catégorie invalide");
+  });
+
+  it("ne laisse pas l'appelant défaire le câblage", () => {
+    const props = {
+      id: "categoryId",
+      libelle: "Catégorie",
+      erreurs: ["Catégorie invalide"],
+      options: OPTIONS,
+      "aria-invalid": false,
+    } as unknown as ComponentProps<typeof ChampSelection>;
+
+    render(<ChampSelection {...props} />);
+
+    expect(screen.getByLabelText("Catégorie")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+  });
+
+  it("ne présente aucune violation axe", async () => {
+    const { container } = render(
+      <ChampSelection
+        id="categoryId"
+        libelle="Catégorie"
+        erreurs={[]}
+        options={OPTIONS}
+      />,
     );
 
     expect(await axe(container)).toHaveNoViolations();

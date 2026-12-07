@@ -56,7 +56,7 @@ describe("CoquilleEspaceAdmin", () => {
     expect(navigation).toBeInTheDocument();
   });
 
-  it("mène aux deux segments livrés", () => {
+  it("mène aux trois segments livrés", () => {
     render(
       <CoquilleEspaceAdmin actif="forfaits">
         <p>Catalogue</p>
@@ -66,6 +66,10 @@ describe("CoquilleEspaceAdmin", () => {
     expect(screen.getByRole("link", { name: "Forfaits" })).toHaveAttribute(
       "href",
       "/admin/forfaits",
+    );
+    expect(screen.getByRole("link", { name: "Produits" })).toHaveAttribute(
+      "href",
+      "/admin/produits",
     );
     expect(screen.getByRole("link", { name: "Paramètres" })).toHaveAttribute(
       "href",

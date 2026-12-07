@@ -20,6 +20,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const requetes: string[] = [];
 const queryRaw = vi.fn();
 const productUpdate = vi.fn();
+const productFindMany = vi.fn();
+const productFindUnique = vi.fn();
+const productCount = vi.fn();
+const productCreate = vi.fn();
+const productUpdateMany = vi.fn();
+const categoryFindMany = vi.fn();
+const categoryCount = vi.fn();
+const writeAuditLog = vi.fn();
 const interventionProductCreate = vi.fn();
 const interventionProductUpsert = vi.fn();
 const interventionProductDelete = vi.fn();
@@ -33,7 +41,12 @@ const tx = {
     requetes.push(strings.join(" ? "));
     return queryRaw(valeurs);
   },
-  product: { update: productUpdate },
+  product: {
+    update: productUpdate,
+    findUnique: productFindUnique,
+    create: productCreate,
+    updateMany: productUpdateMany,
+  },
   interventionProduct: {
     create: interventionProductCreate,
     upsert: interventionProductUpsert,
@@ -50,12 +63,31 @@ const tx = {
 vi.mock("@/lib/db/client", () => ({
   db: {
     $transaction: (rappel: (client: typeof tx) => unknown) => rappel(tx),
-    product: { findMany: vi.fn() },
+    // `findUnique` est partagé avec `tx` : la même lecture, hors transaction
+    // pour ouvrir la fiche et dedans pour l'enregistrer.
+    product: {
+      findMany: productFindMany,
+      findUnique: productFindUnique,
+      count: productCount,
+    },
+    productCategory: { findMany: categoryFindMany, count: categoryCount },
   },
+}));
+
+vi.mock("@/lib/audit/log", () => ({
+  writeAuditLog: (entry: unknown, client: unknown) =>
+    writeAuditLog(entry, client),
 }));
 
 const {
   ajouterProduitIntervention,
+  creerProduit,
+  listCategoriesProduits,
+  listProduitsAdmin,
+  listProduitsVendables,
+  lireProduitAdmin,
+  lireSyntheseProduits,
+  modifierProduit,
   retirerProduitIntervention,
   vendreProduits,
 } = await import("./produits");
@@ -67,6 +99,36 @@ const ANTIVOL = {
   stock: 5,
   isActive: true,
 };
+
+/// La ligne `products` telle que la lit la vue d'administration.
+const LIGNE_ANTIVOL = {
+  id: 2,
+  label: "Antivol en U",
+  description: null,
+  price: new Prisma.Decimal("39.90"),
+  stock: 5,
+  isActive: true,
+  categoryId: 4,
+  category: { label: "Antivols" },
+};
+
+const SAISIE_FICHE = {
+  label: "Antivol en U",
+  description: null,
+  price: "39.90",
+  stock: 5,
+  categoryId: 4,
+  isActive: true,
+};
+
+async function ouvrirFiche() {
+  const fiche = await lireProduitAdmin(2);
+  if (!fiche) throw new Error("fiche absente du double");
+  vi.clearAllMocks();
+  productFindUnique.mockResolvedValue(LIGNE_ANTIVOL);
+  productUpdateMany.mockResolvedValue({ count: 1 });
+  return fiche;
+}
 
 const CLIENT = "3f1e0a5c-0b2d-4c6e-9a11-2b3c4d5e6f70";
 const TIERS = "9c8b7a65-4321-4fed-8cba-0987654321fe";
@@ -81,6 +143,16 @@ beforeEach(() => {
   });
   interventionProductFindMany.mockResolvedValue([]);
   interventionFindUniqueOrThrow.mockResolvedValue({ status: "PLANNED" });
+  productFindMany.mockResolvedValue([]);
+  productCount.mockResolvedValue(0);
+  productFindUnique.mockResolvedValue(LIGNE_ANTIVOL);
+  productCreate.mockResolvedValue({ id: 12, label: "Sonnette" });
+  // L'écriture conditionnelle apparie par défaut ; les tests de concurrence
+  // forcent `{ count: 0 }` pour simuler le commit d'une vente ou d'un
+  // concurrent.
+  productUpdateMany.mockResolvedValue({ count: 1 });
+  categoryFindMany.mockResolvedValue([]);
+  categoryCount.mockResolvedValue(0);
 });
 
 describe("vendreProduits - T=0, dans la transaction de réservation", () => {
@@ -490,5 +562,361 @@ describe("panier T+n - le statut tenu jusqu'au commit", () => {
     ).toBeLessThan(
       interventionFindUniqueOrThrow.mock.invocationCallOrder[0] ?? 0,
     );
+  });
+});
+
+describe("listProduitsVendables - le tunnel et l'ajout T+n", () => {
+  it("ne propose que les produits actifs", async () => {
+    // Un produit désactivé par l'administrateur sort du tunnel ET de l'ajout
+    // T+n : les deux surfaces lisent cette même requête.
+    await listProduitsVendables();
+
+    expect(productFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { isActive: true } }),
+    );
+  });
+});
+
+describe("lireProduitAdmin - la fiche et son jeton", () => {
+  it("rend le prix en chaîne, la catégorie et un jeton opaque", async () => {
+    const fiche = await lireProduitAdmin(2);
+
+    expect(fiche).toMatchObject({
+      id: 2,
+      price: "39.90",
+      stock: 5,
+      categoryId: 4,
+      categorie: "Antivols",
+      isActive: true,
+    });
+    expect(fiche?.version).toMatch(/^[\w-]{22}$/);
+  });
+
+  it("fait entrer le STOCK dans le jeton : une vente périme la fiche", async () => {
+    const avant = await lireProduitAdmin(2);
+    productFindUnique.mockResolvedValue({ ...LIGNE_ANTIVOL, stock: 4 });
+    const apres = await lireProduitAdmin(2);
+
+    expect(apres?.version).not.toBe(avant?.version);
+  });
+
+  it("fait entrer la catégorie dans le jeton", async () => {
+    const avant = await lireProduitAdmin(2);
+    productFindUnique.mockResolvedValue({
+      ...LIGNE_ANTIVOL,
+      categoryId: null,
+      category: null,
+    });
+    const apres = await lireProduitAdmin(2);
+
+    expect(apres?.version).not.toBe(avant?.version);
+    expect(apres?.categorie).toBeNull();
+  });
+});
+
+describe("listProduitsAdmin - US-PRODUIT-LISTER", () => {
+  const PARAMS = {
+    page: 1,
+    tri: "label" as const,
+    sens: "asc" as const,
+    categorie: null,
+    recherche: "",
+  };
+
+  it("n'exclut pas les inactifs quand aucun filtre n'est posé", async () => {
+    await listProduitsAdmin(PARAMS);
+
+    expect(productFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: {} }),
+    );
+  });
+
+  it("trie sur la colonne demandée, `id` départageant", async () => {
+    await listProduitsAdmin({ ...PARAMS, tri: "stock", sens: "desc" });
+
+    expect(productFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: [{ stock: "desc" }, { id: "asc" }] }),
+    );
+  });
+
+  it("filtre par catégorie et cherche dans le nom, sans tenir compte de la casse", async () => {
+    await listProduitsAdmin({ ...PARAMS, categorie: 4, recherche: "chambre" });
+
+    const filtre = {
+      categoryId: 4,
+      label: { contains: "chambre", mode: "insensitive" },
+    };
+    expect(productCount).toHaveBeenCalledWith({ where: filtre });
+    expect(productFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: filtre }),
+    );
+  });
+
+  it("compte la pagination sur la liste FILTRÉE, et ramène une page hors bornes", async () => {
+    productCount.mockResolvedValue(11);
+
+    const resultat = await listProduitsAdmin({ ...PARAMS, page: 99 });
+
+    expect(resultat).toMatchObject({ page: 2, pages: 2, total: 11 });
+    expect(productFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 10, take: 10 }),
+    );
+  });
+});
+
+describe("lireSyntheseProduits et listCategoriesProduits", () => {
+  it("compte les actifs, les actifs en rupture et les catégories", async () => {
+    productCount.mockResolvedValueOnce(7).mockResolvedValueOnce(2);
+    categoryCount.mockResolvedValue(6);
+
+    await expect(lireSyntheseProduits()).resolves.toEqual({
+      actifs: 7,
+      enRupture: 2,
+      categories: 6,
+    });
+    // Un produit désactivé n'est pas « en rupture » : il n'est plus vendu.
+    expect(productCount).toHaveBeenCalledWith({
+      where: { isActive: true, stock: 0 },
+    });
+  });
+
+  it("liste les catégories par ordre alphabétique", async () => {
+    categoryFindMany.mockResolvedValue([{ id: 4, label: "Antivols" }]);
+
+    await expect(listCategoriesProduits()).resolves.toEqual([
+      { id: 4, label: "Antivols" },
+    ]);
+    expect(categoryFindMany).toHaveBeenCalledWith({
+      select: { id: true, label: true },
+      orderBy: { label: "asc" },
+    });
+  });
+});
+
+describe("creerProduit - US-PRODUIT-AJOUTER", () => {
+  const SAISIE_CREATION = {
+    label: "Sonnette",
+    description: null,
+    price: "12.00",
+    stock: 30,
+    categoryId: 5,
+  };
+
+  it("écrit `isActive: true` explicitement, et l'audit `CREATE` dans la transaction", async () => {
+    await creerProduit(SAISIE_CREATION, "admin-1");
+
+    expect(productCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { ...SAISIE_CREATION, isActive: true } }),
+    );
+    expect(writeAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityType: "products",
+        entityId: "12",
+        action: "CREATE",
+        actorId: "admin-1",
+        details: expect.objectContaining({
+          stock: { before: null, after: 30 },
+          isActive: { before: null, after: true },
+        }) as unknown,
+      }),
+      tx,
+    );
+  });
+
+  it("traduit l'unicité du nom actif et la catégorie inexistante en refus métier", async () => {
+    productCreate.mockRejectedValueOnce({ code: "P2002" });
+    await expect(creerProduit(SAISIE_CREATION, "admin-1")).resolves.toEqual({
+      ok: false,
+      reason: "nom_pris",
+    });
+
+    productCreate.mockRejectedValueOnce({ code: "P2003" });
+    await expect(creerProduit(SAISIE_CREATION, "admin-1")).resolves.toEqual({
+      ok: false,
+      reason: "categorie_invalide",
+    });
+  });
+
+  it("laisse remonter une panne qui n'est pas un refus métier", async () => {
+    productCreate.mockRejectedValue(new Error("connexion perdue"));
+
+    await expect(creerProduit(SAISIE_CREATION, "admin-1")).rejects.toThrow(
+      "connexion perdue",
+    );
+  });
+});
+
+describe("modifierProduit - le stock compté face aux ventes", () => {
+  it("refuse la saisie quand une vente a fait bouger le stock depuis l'ouverture", async () => {
+    // La vente intercalée : l'administrateur a ouvert la fiche à 5, un client
+    // en a acheté une, il enregistre le stock qu'il a compté.
+    const fiche = await ouvrirFiche();
+    productFindUnique.mockResolvedValue({ ...LIGNE_ANTIVOL, stock: 4 });
+
+    const resultat = await modifierProduit(
+      { ...SAISIE_FICHE, id: 2, version: fiche.version, stock: 8 },
+      "admin-1",
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(productUpdateMany).not.toHaveBeenCalled();
+    expect(writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("refuse aussi une modification du prix seul : la SPEC refuse toute fiche périmée", async () => {
+    const fiche = await ouvrirFiche();
+    productFindUnique.mockResolvedValue({ ...LIGNE_ANTIVOL, stock: 4 });
+
+    const resultat = await modifierProduit(
+      { ...SAISIE_FICHE, id: 2, version: fiche.version, price: "42.00" },
+      "admin-1",
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+  });
+
+  it("refuse quand une vente commite entre la relecture et l'écriture", async () => {
+    // La fenêtre des millisecondes : le jeton était bon, la vente commite
+    // pendant que l'`UPDATE` attend son verrou, PostgreSQL réévalue le
+    // `WHERE` sur le nouveau stock et n'apparie plus rien.
+    const fiche = await ouvrirFiche();
+    productUpdateMany.mockResolvedValue({ count: 0 });
+
+    const resultat = await modifierProduit(
+      { ...SAISIE_FICHE, id: 2, version: fiche.version, stock: 8 },
+      "admin-1",
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("fait porter le prédicat sur les valeurs LUES, stock et catégorie compris", async () => {
+    const fiche = await ouvrirFiche();
+
+    await modifierProduit(
+      { ...SAISIE_FICHE, id: 2, version: fiche.version, stock: 8 },
+      "admin-1",
+    );
+
+    expect(productUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: 2,
+        label: "Antivol en U",
+        description: null,
+        price: LIGNE_ANTIVOL.price,
+        stock: 5,
+        isActive: true,
+        categoryId: 4,
+      },
+      // Le stock compté est écrit tel quel : ce n'est pas un delta.
+      data: { stock: 8 },
+    });
+  });
+
+  it("trace l'avant et l'après des seuls champs modifiés", async () => {
+    const fiche = await ouvrirFiche();
+
+    await modifierProduit(
+      {
+        ...SAISIE_FICHE,
+        id: 2,
+        version: fiche.version,
+        stock: 8,
+        price: "42.00",
+        categoryId: null,
+      },
+      "admin-1",
+    );
+
+    expect(writeAuditLog).toHaveBeenCalledWith(
+      {
+        entityType: "products",
+        entityId: "2",
+        action: "UPDATE",
+        actorId: "admin-1",
+        details: {
+          price: { before: "39.90", after: "42.00" },
+          stock: { before: 5, after: 8 },
+          categoryId: { before: 4, after: null },
+        },
+      },
+      tx,
+    );
+  });
+
+  it("n'écrit rien quand rien n'a changé", async () => {
+    const fiche = await ouvrirFiche();
+
+    const resultat = await modifierProduit(
+      { ...SAISIE_FICHE, id: 2, version: fiche.version },
+      "admin-1",
+    );
+
+    expect(resultat).toEqual({
+      ok: true,
+      label: "Antivol en U",
+      changements: [],
+    });
+    expect(productUpdateMany).not.toHaveBeenCalled();
+    expect(writeAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("refuse un produit introuvable", async () => {
+    productFindUnique.mockResolvedValue(null);
+
+    await expect(
+      modifierProduit(
+        { ...SAISIE_FICHE, id: 404, version: "peu-importe" },
+        "admin-1",
+      ),
+    ).resolves.toEqual({ ok: false, reason: "introuvable" });
+  });
+
+  it("refuse la réactivation quand un homonyme actif existe, et une catégorie inexistante", async () => {
+    productFindUnique.mockResolvedValue({ ...LIGNE_ANTIVOL, isActive: false });
+    const fiche = await lireProduitAdmin(2);
+    if (!fiche) throw new Error("fiche absente du double");
+    productFindUnique.mockResolvedValue({ ...LIGNE_ANTIVOL, isActive: false });
+
+    productUpdateMany.mockRejectedValueOnce({ code: "P2002" });
+    await expect(
+      modifierProduit(
+        { ...SAISIE_FICHE, id: 2, version: fiche.version, isActive: true },
+        "admin-1",
+      ),
+    ).resolves.toEqual({ ok: false, reason: "nom_pris" });
+
+    productUpdateMany.mockRejectedValueOnce({ code: "P2003" });
+    await expect(
+      modifierProduit(
+        {
+          ...SAISIE_FICHE,
+          id: 2,
+          version: fiche.version,
+          isActive: false,
+          categoryId: 999,
+        },
+        "admin-1",
+      ),
+    ).resolves.toEqual({ ok: false, reason: "categorie_invalide" });
+  });
+
+  it("désactive sans toucher aux lignes déjà vendues", async () => {
+    // Les ventes passées gardent leur produit et leur prix figé : la
+    // désactivation n'écrit que `products.is_active`.
+    const fiche = await ouvrirFiche();
+
+    await modifierProduit(
+      { ...SAISIE_FICHE, id: 2, version: fiche.version, isActive: false },
+      "admin-1",
+    );
+
+    expect(productUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { isActive: false } }),
+    );
+    expect(interventionProductUpsert).not.toHaveBeenCalled();
+    expect(interventionProductDelete).not.toHaveBeenCalled();
+    expect(productUpdate).not.toHaveBeenCalled();
   });
 });

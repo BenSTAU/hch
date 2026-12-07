@@ -13,8 +13,9 @@ import { seConnecter } from "../support/connexion";
 ///
 /// **T-B1-07 reprendra et étendra ce fichier** : son périmètre est l'E2E admin
 /// bout en bout, le 403 sur les pages restantes et le scan
-/// `@axe-core/playwright` du catalogue. Ne pas ouvrir un second spec e2e
-/// d'administration à côté de celui-ci, les deux s'ignoreraient.
+/// `@axe-core/playwright` du catalogue. Un fichier par surface
+/// d'administration (`admin-produits.spec.ts` pour les produits) : ne pas en
+/// ouvrir un second pour les forfaits, les deux s'ignoreraient.
 ///
 /// Pourquoi au navigateur et pas en unitaire : jsdom n'applique pas Tailwind et
 /// ne calcule aucune mise en page. Un test qui vérifierait la présence de la
