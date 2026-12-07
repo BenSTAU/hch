@@ -70,7 +70,7 @@ describe("ProductsTable, contenu", () => {
     rendre();
 
     const antivol = within(ligne("Antivol en U"));
-    expect(antivol.getByText("Antivols")).toBeInTheDocument();
+    expect(antivol.getAllByRole("cell")[1]).toHaveTextContent("Antivols");
     expect(antivol.getByText("39,90 €")).toBeInTheDocument();
     expect(antivol.getByText("15")).toBeInTheDocument();
     expect(antivol.getByText("Actif")).toBeInTheDocument();
@@ -80,8 +80,18 @@ describe("ProductsTable, contenu", () => {
     rendre();
 
     expect(
-      within(ligne("Chambre à air 700×35")).getByText("Sans catégorie"),
-    ).toBeInTheDocument();
+      within(ligne("Chambre à air 700×35")).getAllByRole("cell")[1],
+    ).toHaveTextContent("Sans catégorie");
+  });
+
+  it("garde la catégorie sous le nom quand sa colonne se replie", () => {
+    // Sous `md`, la colonne est masquée : la catégorie doit rester lisible
+    // dans la cellule du nom.
+    rendre();
+
+    expect(
+      within(ligne("Antivol en U")).getAllByRole("cell")[0],
+    ).toHaveTextContent("Antivols");
   });
 
   it("signale la rupture d'un produit actif en toutes lettres", () => {

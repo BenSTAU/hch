@@ -167,7 +167,7 @@ test("la saisie du stock est refusée quand une vente est passée depuis l'ouver
   //    n'est écrit.
   await page.getByLabel("Stock", { exact: true }).fill("9");
   await page.getByRole("button", { name: "Enregistrer" }).click();
-  await expect(page.getByRole("alert")).toHaveText(
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
     "Ce produit a changé entre-temps, rechargez la fiche",
   );
   expect(await stockEnBase(produit.id)).toBe(4);

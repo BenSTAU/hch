@@ -68,7 +68,10 @@ export function ProductsTable({
       <TableHeader>
         <TableRow>
           {entete("label")}
-          <TableHead>Catégorie</TableHead>
+          {/* Cinq colonnes ne tiennent pas à 375 px (394 px de contenu pour
+              335, mesuré par `admin-produits.spec.ts`) : sous `md`, la
+              catégorie passe sous le nom. */}
+          <TableHead className="hidden md:table-cell">Catégorie</TableHead>
           {entete("price")}
           {entete("stock")}
           <TableHead>Statut</TableHead>
@@ -88,13 +91,16 @@ export function ProductsTable({
               >
                 {produit.label}
               </Link>
+              <p className="mt-1 text-sm text-muted-foreground md:hidden">
+                {produit.categorie ?? "Sans catégorie"}
+              </p>
               {produit.description ? (
                 <p className="mt-1 max-w-prose text-sm text-muted-foreground">
                   {produit.description}
                 </p>
               ) : null}
             </TableCell>
-            <TableCell>
+            <TableCell className="hidden md:table-cell">
               {produit.categorie ?? (
                 <span className="text-muted-foreground">Sans catégorie</span>
               )}
