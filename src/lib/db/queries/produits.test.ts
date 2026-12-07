@@ -377,8 +377,16 @@ describe("retirerProduitIntervention - T+n", () => {
       clientId: CLIENT,
     });
 
-    expect(requetes[0]).toContain("FOR UPDATE");
-    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    // Cherché par son contenu et non à l'index 0 : le verrou de l'intervention
+    // le précède depuis T-B1-03.
+    const verrouProduits = requetes.findIndex(
+      (requete) =>
+        requete.includes('FROM "products"') && requete.includes("FOR UPDATE"),
+    );
+    expect(verrouProduits).toBeGreaterThanOrEqual(0);
+    expect(
+      queryRaw.mock.invocationCallOrder[verrouProduits] ?? Infinity,
+    ).toBeLessThan(
       interventionProductFindUnique.mock.invocationCallOrder[0] ?? 0,
     );
   });

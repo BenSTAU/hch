@@ -192,7 +192,9 @@ export type ResultatLigne =
   | ({ ok: false } & EchecStock);
 
 /// L'intervention **du client**, si elle accepte encore une modification de
-/// panier. Lue dans la transaction, comme tout ce qui décide d'une écriture.
+/// panier. Lue dans la transaction, comme tout ce qui décide d'une écriture,
+/// et **tenue jusqu'au commit** : le schéma de `demarrerInterventionDuTech`,
+/// verrou de ligne puis relecture du statut sous le verrou.
 async function chargerInterventionModifiable(
   tx: Prisma.TransactionClient,
   params: { interventionId: number; clientId: string },
@@ -207,6 +209,26 @@ async function chargerInterventionModifiable(
 
   if (!intervention) return { ok: false, reason: "introuvable" };
   if (intervention.status !== STATUT_MODIFIABLE) {
+    return { ok: false, reason: "verrouillee" };
+  }
+
+  // Un démarrage commité entre la lecture ci-dessus et les écritures du panier
+  // les ferait atterrir sur une `IN_PROGRESS`. `FOR SHARE` suffit, rien ici
+  // n'écrit l'intervention : il bloque toute transition jusqu'au commit, et
+  // s'il attend celle d'une voisine, la relecture voit son statut. Toujours
+  // avant le verrou des produits, l'ordre de tous les chemins qui prennent les
+  // deux.
+  await tx.$queryRaw`
+    SELECT "id" FROM "interventions"
+    WHERE "id" = ${params.interventionId}
+    FOR SHARE
+  `;
+
+  const sousVerrou = await tx.intervention.findUniqueOrThrow({
+    where: { id: params.interventionId },
+    select: { status: true },
+  });
+  if (sousVerrou.status !== STATUT_MODIFIABLE) {
     return { ok: false, reason: "verrouillee" };
   }
 
