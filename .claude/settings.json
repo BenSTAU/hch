@@ -43,27 +43,26 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh .claude/hooks/testeur-sentinel-arm.sh"
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/testeur-sentinel-arm.sh\" || { s=$?; [ $s -eq 2 ] || echo \"Hook d'armement du testeur injoignable (code $s) : refus par précaution.\" >&2; exit 2; }"
           }
         ]
       },
       {
-        "matcher": "Write|Edit|Bash",
+        "matcher": "Write|Edit|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "sh .claude/hooks/testeur-write-guard.sh"
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/testeur-write-guard.sh\" || { s=$?; [ $s -eq 2 ] || echo \"Garde du testeur injoignable (code $s) : refus par précaution.\" >&2; exit 2; }"
           }
         ]
       }
     ],
-    "PostToolUse": [
+    "SubagentStop": [
       {
-        "matcher": "Task|Agent",
         "hooks": [
           {
             "type": "command",
-            "command": "sh .claude/hooks/testeur-sentinel-disarm.sh"
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/testeur-sentinel-disarm.sh\""
           }
         ]
       }
