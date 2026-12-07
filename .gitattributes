@@ -1,0 +1,20 @@
+# Fins de ligne : LF dans l'index et dans l'arbre de travail, quel que soit le
+# core.autocrlf du poste (true dans la configuration système de Git for Windows,
+# sur les deux postes). Même règle que .editorconfig, appliquée par Git.
+* text=auto eol=lf
+
+# Binaires : aucune conversion, aucun diff texte.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.gif   binary
+*.ico   binary
+*.woff  binary
+*.woff2 binary
+*.pdf   binary
+
+# Migrations Prisma : octets figés. Une migration appliquée est enregistrée avec
+# son checksum dans _prisma_migrations ; convertir ses fins de ligne changerait
+# ce checksum sur des bases déjà migrées (dev, staging, production).
+prisma/migrations/** -text
