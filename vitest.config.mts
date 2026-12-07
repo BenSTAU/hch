@@ -11,7 +11,7 @@ export default defineConfig({
       // module vide sous la condition `react-server`, et un module qui LÈVE
       // partout ailleurs. Vitest n'est ni l'un ni l'autre, il tombe donc sur
       // la version qui lève, et tout module marqué server-only devient
-      // intestable — DAL, session, requêtes Prisma, soit exactement le code
+      // intestable : DAL, session, requêtes Prisma, soit exactement le code
       // de sécurité qu'on doit couvrir.
       //
       // On neutralise la garde ICI, dans le runner, sans toucher aux modules.
@@ -26,7 +26,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./vitest.setup.ts"],
     // Tests co-localisés à côté du module. `tests/` est réservé aux golden
-    // paths Playwright, montés en T-J0-09 — Vitest ne doit pas les ramasser.
+    // paths Playwright, montés en T-J0-09 ; Vitest ne doit pas les ramasser.
     include: ["src/**/*.test.{ts,tsx}"],
     // `pnpm test:coverage`. Cibles indicatives d'ADR-014 : ~70 % des lignes,
     // ~60 % des branches, sans seuil bloquant (cf. ADR-014 §Stack). Périmètre

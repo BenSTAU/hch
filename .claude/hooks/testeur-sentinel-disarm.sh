@@ -1,34 +1,39 @@
 #!/bin/sh
-# Désarme la sentinelle du testeur — hook PostToolUse sur `Task`/`Agent`.
+# Désarme la sentinelle du testeur : hook SubagentStop.
 # Pendant du hook d'armement, voir `testeur-sentinel-arm.sh` pour le motif.
 #
-# POURQUOI PostToolUse ET NON SubagentStop
+# POURQUOI SubagentStop, ET POURQUOI PLUS PostToolUse
 #
-# La première version écoutait `SubagentStop`, sans matcher, et supprimait la
-# sentinelle inconditionnellement. Défaut relevé par l'agent testeur lui-même :
-# n'importe quel AUTRE sous-agent qui se termine pendant qu'il travaille
-# désarmait le garde EN PLEIN VOL — soit exactement le mode d'échec que ce
-# fichier déclare inacceptable.
+# La version précédente écoutait `PostToolUse` sur l'appel d'agent. Le testeur
+# part désormais en asynchrone : l'outil rend la main en une seconde
+# (`"status":"async_launched"`), et ce hook désarmait AVANT le premier appel du
+# testeur. Toute sa passe du 2026-11-10 s'est faite garde retiré (PR #59) ;
+# mesuré sur payloads réels le 2026-12-07 (T-B1-09).
 #
-# `PostToolUse` sur l'appel d'agent est symétrique de l'armement : même outil,
-# même payload, donc même test sur `subagent_type`. Ce qui a armé est ce qui
-# désarme, et rien d'autre.
+# `SubagentStop` tombe à la fin réelle de l'agent. En août, il ne disait pas
+# QUEL agent finissait, et un désarmement inconditionnel laissait n'importe quel
+# autre sous-agent désarmer le garde en plein vol. Il porte maintenant
+# `agent_type` : ce qui a armé (le testeur) est ce qui désarme, et rien d'autre.
 #
-# Si ce hook ne tourne pas — plantage, coupure, interruption — la sentinelle
-# RESTE et le garde continue de mordre. Fail-closed : la session
-# d'implémentation se retrouve bloquée en écriture, ce qui est pénible mais
-# VISIBLE. L'inverse — un garde qui cesse silencieusement de garder — est le
-# seul mode d'échec qu'on ne peut pas se permettre ici.
+# Si ce hook ne tourne pas, la sentinelle RESTE et le garde continue de
+# mordre : fail-closed, pénible mais visible.
+
+cd "$(dirname "$0")/../.." || exit 0
 
 payload=$(cat)
 
-field() {
+# Première occurrence, pas la dernière : `background_tasks` liste l'agent_type
+# de TOUS les agents en cours. La fin d'un autre agent pendant la passe porte
+# donc "testeur" plus loin dans son payload.
+first() {
   printf '%s' "$payload" \
-    | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-    | head -n 1
+    | grep -o '"'"$1"'"[[:space:]]*:[[:space:]]*"[^"]*"' \
+    | head -n 1 \
+    | sed 's/^.*:[[:space:]]*"//; s/"$//'
 }
 
-if [ "$(field subagent_type)" = "testeur" ]; then
+if [ "$(first hook_event_name)" = "SubagentStop" ] &&
+  [ "$(first agent_type)" = "testeur" ]; then
   rm -f .claude/.testeur-actif 2>/dev/null
 fi
 
