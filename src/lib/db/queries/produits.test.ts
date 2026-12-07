@@ -26,6 +26,7 @@ const interventionProductDelete = vi.fn();
 const interventionProductFindUnique = vi.fn();
 const interventionProductFindMany = vi.fn();
 const interventionFindFirst = vi.fn();
+const interventionFindUniqueOrThrow = vi.fn();
 
 const tx = {
   $queryRaw: (strings: TemplateStringsArray, ...valeurs: unknown[]) => {
@@ -40,7 +41,10 @@ const tx = {
     findUnique: interventionProductFindUnique,
     findMany: interventionProductFindMany,
   },
-  intervention: { findFirst: interventionFindFirst },
+  intervention: {
+    findFirst: interventionFindFirst,
+    findUniqueOrThrow: interventionFindUniqueOrThrow,
+  },
 };
 
 vi.mock("@/lib/db/client", () => ({
@@ -76,6 +80,7 @@ beforeEach(() => {
     priceSnapshot: new Prisma.Decimal("85.00"),
   });
   interventionProductFindMany.mockResolvedValue([]);
+  interventionFindUniqueOrThrow.mockResolvedValue({ status: "PLANNED" });
 });
 
 describe("vendreProduits - T=0, dans la transaction de réservation", () => {
@@ -406,5 +411,76 @@ describe("retirerProduitIntervention - T+n", () => {
 
     expect(resultat).toEqual({ ok: false, reason: "verrouillee" });
     expect(interventionProductDelete).not.toHaveBeenCalled();
+  });
+});
+
+describe("panier T+n - le statut tenu jusqu'au commit", () => {
+  // La course : le technicien démarre le rendez-vous pendant que le client
+  // compose son panier. La première lecture voit encore `PLANNED` ; sans
+  // verrou, l'ajout ou le retrait atterrirait sur une intervention
+  // `IN_PROGRESS`, contre l'arbitrage B7 Q2a. Même schéma que
+  // `demarrerInterventionDuTech` : verrou de ligne, puis relecture sous verrou.
+  const demarreeEntreTemps = () => {
+    interventionFindUniqueOrThrow.mockResolvedValue({ status: "IN_PROGRESS" });
+  };
+
+  it("refuse l'ajout quand l'intervention démarre entre la lecture et l'écriture", async () => {
+    demarreeEntreTemps();
+
+    const resultat = await ajouterProduitIntervention({
+      interventionId: 42,
+      productId: 2,
+      quantity: 1,
+      clientId: CLIENT,
+    });
+
+    expect(resultat).toEqual({ ok: false, reason: "verrouillee" });
+    expect(productUpdate).not.toHaveBeenCalled();
+    expect(interventionProductUpsert).not.toHaveBeenCalled();
+  });
+
+  it("refuse le retrait quand l'intervention démarre entre la lecture et l'écriture", async () => {
+    demarreeEntreTemps();
+    interventionProductFindUnique.mockResolvedValue({ quantity: 2 });
+
+    const resultat = await retirerProduitIntervention({
+      interventionId: 42,
+      productId: 2,
+      clientId: CLIENT,
+    });
+
+    expect(resultat).toEqual({ ok: false, reason: "verrouillee" });
+    expect(interventionProductDelete).not.toHaveBeenCalled();
+    expect(productUpdate).not.toHaveBeenCalled();
+  });
+
+  it("verrouille l'intervention en partage, avant les produits, puis relit son statut", async () => {
+    // `FOR SHARE` suffit : rien ici n'écrit l'intervention, il faut seulement
+    // qu'aucune transition ne la modifie avant le commit. L'ordre intervention
+    // puis produits est celui de tous les chemins qui prennent les deux.
+    await ajouterProduitIntervention({
+      interventionId: 42,
+      productId: 2,
+      quantity: 1,
+      clientId: CLIENT,
+    });
+
+    const verrouIntervention = requetes.findIndex(
+      (requete) =>
+        requete.includes('FROM "interventions"') &&
+        requete.includes("FOR SHARE"),
+    );
+    const verrouProduits = requetes.findIndex(
+      (requete) =>
+        requete.includes('FROM "products"') && requete.includes("FOR UPDATE"),
+    );
+    expect(verrouIntervention).toBeGreaterThanOrEqual(0);
+    expect(verrouIntervention).toBeLessThan(verrouProduits);
+    expect(queryRaw.mock.calls[verrouIntervention]?.[0]).toEqual([42]);
+    expect(
+      queryRaw.mock.invocationCallOrder[verrouIntervention] ?? Infinity,
+    ).toBeLessThan(
+      interventionFindUniqueOrThrow.mock.invocationCallOrder[0] ?? 0,
+    );
   });
 });
