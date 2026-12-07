@@ -23,15 +23,28 @@ unset CLAUDE_PROJECT_DIR
 # ne la retire pas en sortant.
 SENTINEL=.claude/.testeur-actif
 ARMED_BY_US=0
+
+# Le journal des refus est la preuve du cloisonnement : le harnais ne doit pas
+# y verser ses refus synthétiques. Copie à l'entrée, restitution à la sortie.
+LOG=.claude/logs/testeur-refus.log
+LOG_SAVE=$(mktemp)
+LOG_EXISTED=0
+[ -f "$LOG" ] && { cp "$LOG" "$LOG_SAVE"; LOG_EXISTED=1; }
+restore_log() {
+  if [ "$LOG_EXISTED" -eq 1 ]; then cp "$LOG_SAVE" "$LOG"; else rm -f "$LOG"; fi
+  rm -f "$LOG_SAVE"
+}
 if [ ! -f "$SENTINEL" ]; then
   mkdir -p .claude 2>/dev/null
   printf 'harnais\n' > "$SENTINEL"
   ARMED_BY_US=1
 fi
-cleanup() { [ "$ARMED_BY_US" -eq 1 ] && rm -f "$SENTINEL"; }
+cleanup() { [ "$ARMED_BY_US" -eq 1 ] && rm -f "$SENTINEL"; restore_log; }
 trap cleanup EXIT INT TERM
 
-pass=0; fail=0
+# Une section sautée n'est pas une section verte : elle compte et fait sortir
+# le harnais en échec (constat de l'agent testeur, T-B1-09).
+pass=0; fail=0; skipped=0
 
 # Verdict d'un hook PreToolUse. Seule la sortie 2 bloque : toute autre sortie
 # non nulle est une erreur NON bloquante, l'outil passe. La version précédente
@@ -115,6 +128,8 @@ check OK     "git diff --stat reste autorisé"      "$(b 'git diff --stat')"
 # l'écriture d'un rapport HTML n'importe où, `src/` compris.
 check REFUSE "--coverage.reportsDirectory écrit ailleurs" "$(b 'pnpm test --coverage --coverage.reportsDirectory=src/lib')"
 check OK     "pnpm test --coverage reste autorisé"        "$(b 'pnpm test --coverage')"
+check OK     "pnpm test:coverage, le script du projet"    "$(b 'pnpm test:coverage')"
+check REFUSE "pnpm test:coverage détourné"                "$(b 'pnpm test:coverage --coverage.reportsDirectory=src')"
 
 # T-B1-09 : PowerShell passait à travers (PR #32). Refusé en bloc pendant la
 # fenêtre : ni le testeur (il n'a pas l'outil) ni le fil principal (étape 6)
@@ -159,8 +174,13 @@ if [ "$ARMED_BY_US" -eq 1 ]; then
   check OK     "sentinelle baissée : testeur, git status"    "$(ba 'testeur' 'git status')"
   printf 'harnais\n' > "$SENTINEL"
   check REFUSE "sentinelle levée : le garde remord"          "$(w 'src/lib/db/client.ts')"
+  # Fail-closed n'est « visible » que si le message dit quoi faire : le fil
+  # principal bloqué doit lire où est la sentinelle et comment sortir.
+  msg=$(w 'src/lib/db/client.ts' | sh "$GUARD" 2>&1 >/dev/null)
+  case "$msg" in *".claude/.testeur-actif"*) r=NOMMÉE ;; *) r=ABSENTE ;; esac
+  report NOMMÉE "fil principal bloqué : la sentinelle est nommée" "$r"
 else
-  echo "  (ignoré : un testeur tourne, sentinelle non manipulée)"
+  skipped=$((skipped+1)); echo "  SAUTÉ : un testeur tourne, sentinelle non manipulée"
 fi
 
 # T-B1-09 : le cycle de vie, armement et désarmement, sur les payloads réels.
@@ -179,10 +199,15 @@ if [ "$ARMED_BY_US" -eq 1 ]; then
   hook "$ARM" "$(pre_agent testeur)";            report LEVÉE   "lancement du testeur : armement" "$(up)"
   hook "$DISARM" "$(post_agent testeur)";        report LEVÉE   "retour asynchrone du lancement : reste armé" "$(up)"
   hook "$DISARM" "$(stop Explore testeur)";      report LEVÉE   "fin d'un autre agent pendant la passe : reste armé" "$(up)"
+  # L'ordre des clés d'un objet JSON n'est pas un contrat : la même fin
+  # d'un autre agent, `background_tasks` placé en tête.
+  hook "$ARM" "$(pre_agent testeur)"
+  hook "$DISARM" '{"background_tasks":[{"id":"a1","type":"subagent","description":"x [y]","agent_type":"testeur"}],"agent_id":"a2","agent_type":"Explore","hook_event_name":"SubagentStop"}'
+  report LEVÉE "fin d'un autre agent, clés réordonnées : reste armé" "$(up)"
   hook "$DISARM" "$(stop testeur Explore)";      report BAISSÉE "fin du testeur : désarmement" "$(up)"
   printf 'harnais\n' > "$SENTINEL"
 else
-  echo "  (ignoré : un testeur tourne, sentinelle non manipulée)"
+  skipped=$((skipped+1)); echo "  SAUTÉ : un testeur tourne, sentinelle non manipulée"
 fi
 
 # Le lanceur déclaré dans settings.json, et non le script seul : un garde
@@ -199,5 +224,12 @@ for outil in Bash PowerShell Write Agent; do
   report REFUSE "$outil : hook introuvable, lanceur fail-closed" "$r"
 done
 
-printf '\n  %d ok, %d échec(s)\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
+echo "--- Journal ---"
+cmp -s "$LOG" "$LOG_SAVE" 2>/dev/null && r=INTACT || r=MODIFIÉ
+[ "$LOG_EXISTED" -eq 0 ] && { [ -f "$LOG" ] && r=MODIFIÉ || r=INTACT; }
+# Vérifié avant la restitution : c'est le garde, appelé pendant le harnais,
+# qui écrit. Le harnais doit donc le détourner, pas seulement le restaurer.
+report INTACT "aucun refus synthétique au journal réel" "$r"
+
+printf '\n  %d ok, %d échec(s), %d section(s) sautée(s)\n' "$pass" "$fail" "$skipped"
+[ "$fail" -eq 0 ] && [ "$skipped" -eq 0 ]
