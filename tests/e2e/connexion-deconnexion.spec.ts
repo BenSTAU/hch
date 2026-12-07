@@ -433,7 +433,7 @@ test.describe("accueil et session - surface publique", () => {
 /// « Se déconnecter » ; `US-COMPTE-DECONNECTER` §Contexte le place désormais
 /// dans le menu utilisateur, qui n'existe dans le DOM qu'une fois ouvert. Le
 /// déclencheur du menu est le marqueur équivalent, et il porte le nom de la
-/// personne — donc un signal plus fort que le précédent, pas plus faible.
+/// personne, donc un signal plus fort que le précédent, pas plus faible.
 ///
 /// Assertions `toHaveCount` et non un `count()` comparé après coup : les
 /// premières réessaient jusqu'au délai imparti, la seconde photographie le DOM

@@ -151,12 +151,12 @@ test.describe("Politique de confidentialité - ce qu'elle déclare", () => {
 
     // ⚠️ **Oracle inversé par T-V2-01** (règle du test rouge, cas 3 : il disait
     // vrai jusqu'à ce que le produit change). Il exigeait l'ABSENCE de « Maps »,
-    // ce qui était juste sous ADR-015 v2 — la cartographie avait quitté le
+    // ce qui était juste sous ADR-015 v2 : la cartographie avait quitté le
     // parcours client le 2026-08-08. Le cadrage du plancher V2 (D5) a rétabli
     // une carte Maps JS sur l'écran T1, la tournée du technicien, cas dont
     // l'ADR ne disait rien. Le transfert doit donc être déclaré, et c'est
     // exactement ce que la DoD case 14 exige : « si la carte part, la mention
-    // part avec elle » — donc si la carte revient, la mention revient.
+    // part avec elle », donc si la carte revient, la mention revient.
     await expect(destinataires).toContainText("Google Maps");
     // Le fond de carte, PAS le géocodage : celui-ci passe par la BAN, service
     // public français, sans clé et sans transfert hors UE.
