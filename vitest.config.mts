@@ -28,5 +28,15 @@ export default defineConfig({
     // Tests co-localisés à côté du module. `tests/` est réservé aux golden
     // paths Playwright, montés en T-J0-09 — Vitest ne doit pas les ramasser.
     include: ["src/**/*.test.{ts,tsx}"],
+    // `pnpm test:coverage`. Cibles indicatives d'ADR-014 : ~70 % des lignes,
+    // ~60 % des branches, sans seuil bloquant (cf. ADR-014 §Stack). Périmètre
+    // identique à la mesure du 2026-08-16, pour que les chiffres se comparent.
+    // Les composants serveur asynchrones y comptent à 0 : seul l'E2E les déroule.
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/mocks/**", "**/*.d.ts"],
+      reporter: ["text-summary", "json-summary", "html"],
+    },
   },
 });

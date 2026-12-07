@@ -21,6 +21,9 @@ const eslintConfig = defineConfig([
     "playwright-report/**",
     "blob-report/**",
     "playwright/.cache/**",
+    // Rapport HTML de `pnpm test:coverage` : même piège, du JS qui n'est pas
+    // le nôtre (T-B1-09).
+    "coverage/**",
   ]),
   {
     // ⚠️ **Garde anti-BOM UTF-8.** PowerShell écrit en UTF-8 AVEC BOM par
