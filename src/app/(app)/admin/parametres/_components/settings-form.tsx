@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 
 import { updateSettings } from "@/lib/actions/parametres/update-settings";
 import { Button } from "@/components/ui/button";
-import { ChampTexte } from "@/components/ui/champ-formulaire";
+import { ChampTexte } from "@/components/ui/form-field";
 
 /// Une ligne d'`app_settings` telle qu'elle traverse la frontière serveur vers
 /// client. `updatedAt` arrive en ISO : la page ne peut pas la formater pour un

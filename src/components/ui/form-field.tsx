@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
@@ -148,6 +149,46 @@ export function ChampZoneTexte({
         {...controle}
         {...cablage(id, erreurs, idsDescription, invalide)}
       />
+    </Enveloppe>
+  );
+}
+
+/// Une option du sélecteur : `valeur` est ce que le formulaire soumet, la
+/// chaîne vide pour « aucune ».
+export type OptionSelection = { valeur: string; libelle: string };
+
+/// Une relation à choisir, troisième type de la pièce (T-B1-03, la catégorie
+/// d'un produit). Ajouté sans rien changer aux deux autres : même enveloppe,
+/// même câblage, même verrou de type.
+export function ChampSelection({
+  id,
+  libelle,
+  erreurs,
+  idsDescription,
+  invalide,
+  className,
+  options,
+  ...controle
+}: ChampCommun & {
+  options: readonly OptionSelection[];
+} & Omit<ComponentProps<typeof NativeSelect>, PropsControle | "children">) {
+  return (
+    <Enveloppe
+      id={id}
+      libelle={libelle}
+      erreurs={erreurs}
+      className={className}
+    >
+      <NativeSelect
+        {...controle}
+        {...cablage(id, erreurs, idsDescription, invalide)}
+      >
+        {options.map((option) => (
+          <option key={option.valeur} value={option.valeur}>
+            {option.libelle}
+          </option>
+        ))}
+      </NativeSelect>
     </Enveloppe>
   );
 }

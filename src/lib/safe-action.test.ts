@@ -155,9 +155,15 @@ describe("inventaire des Server Actions", () => {
       "paiements/cloturer-intervention.ts": ["techActionClient"],
       "parametres/update-settings.ts": ["adminActionClient"],
       "produits/ajouter-produit.ts": ["authActionClient"],
+      // Les deux mutations du catalogue des produits (T-B1-03), admin only
+      // comme celles des forfaits (Constitution §3.1).
+      "produits/ajouter-produit-catalogue.ts": ["adminActionClient"],
       // Catalogue de libellés, pas une action.
       "produits/messages.ts": [],
+      "produits/modifier-produit.ts": ["adminActionClient"],
       "produits/retirer-produit.ts": ["authActionClient"],
+      // Helper d'invalidation, synchrone, hors `"use server"`.
+      "produits/revalidation.ts": [],
       "users/supprimer-compte.ts": ["authActionClient"],
     });
   });

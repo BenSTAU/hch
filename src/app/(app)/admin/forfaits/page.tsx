@@ -3,7 +3,8 @@ import { Plus } from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
-import { EtatVide } from "@/components/ui/etat-vide";
+import { EtatVide } from "@/components/ui/empty-state";
+import { MessageFlash } from "@/components/ui/flash-message";
 import { Pagination } from "@/components/ui/pagination";
 import { requireAdmin } from "@/lib/auth/permissions";
 import {
@@ -20,7 +21,6 @@ import {
 } from "@/lib/routes";
 import { lireTriForfaits } from "@/lib/validations/forfaits";
 
-import { MessageFlash } from "./_components/message-flash";
 import { SyntheseForfaits } from "./_components/synthese-forfaits";
 import { TableForfaits } from "./_components/table-forfaits";
 

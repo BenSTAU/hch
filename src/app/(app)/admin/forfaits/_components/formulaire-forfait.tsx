@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ChampTexte, ChampZoneTexte } from "@/components/ui/champ-formulaire";
+import { ChampTexte, ChampZoneTexte } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { ajouterForfait } from "@/lib/actions/forfaits/ajouter-forfait";
 import { modifierForfaitAction } from "@/lib/actions/forfaits/modifier-forfait";

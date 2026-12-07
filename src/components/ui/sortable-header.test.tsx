@@ -8,7 +8,7 @@ import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-import { TriColonne } from "./tri-colonne";
+import { TriColonne } from "./sortable-header";
 
 type ProprietesTriColonne = Parameters<typeof TriColonne>[0];
 

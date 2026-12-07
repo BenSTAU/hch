@@ -58,6 +58,14 @@ export function cheminAdminForfait(id: number): string {
   return `/admin/forfaits/${String(id)}`;
 }
 
+/// Catalogue des produits additionnels - écran A4, `US-PRODUIT-LISTER`.
+export const CHEMIN_ADMIN_PRODUITS = "/admin/produits";
+export const CHEMIN_ADMIN_PRODUIT_NOUVEAU = "/admin/produits/nouveau";
+
+export function cheminAdminProduit(id: number): string {
+  return `/admin/produits/${String(id)}`;
+}
+
 /// Racine de l'espace « compte ». **Une seule racine par espace** : c'est ce
 /// préfixe que reprendra la fiche client, jamais `/profil`.
 export const CHEMIN_COMPTE = "/mon-compte";
@@ -86,7 +94,7 @@ export const CHEMIN_COMPTE_SUPPRIME = "/?compte=supprime";
 ///
 /// Ils vivent ici pour la même raison que les chemins : des chaînes nues que le
 /// serveur lit et que le navigateur écrit. Et ils vivent ici **et pas dans
-/// `components/ui/`** : `pagination.tsx` et `tri-colonne.tsx` les codaient en
+/// `components/ui/`** : `pagination.tsx` et `sortable-header.tsx` les codaient en
 /// dur, ce qui faisait échouer le test mental de `04-folder-structure` §8.1,
 /// « si je copie ce composant dans un autre projet, il marche tel quel ».
 /// Ces composants les reçoivent désormais en props, **sans défaut** : un défaut
@@ -98,3 +106,7 @@ export const CHEMIN_COMPTE_SUPPRIME = "/?compte=supprime";
 export const PARAM_PAGE = "page";
 export const PARAM_TRI = "tri";
 export const PARAM_SENS = "sens";
+
+/// Filtres de la liste des produits, conservés par le tri et la pagination.
+export const PARAM_CATEGORIE = "categorie";
+export const PARAM_RECHERCHE = "q";

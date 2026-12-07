@@ -3,7 +3,7 @@ import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-import { MessageFlash } from "./message-flash";
+import { MessageFlash } from "./flash-message";
 
 describe("MessageFlash", () => {
   it("garde la région live dans le flux même sans message", () => {

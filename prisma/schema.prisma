@@ -394,8 +394,8 @@ model ServicePriceHistory {
 /// commercial unique (Constitution §2.6), il n'y a pas de boutique séparée.
 model Product {
   id          Int     @id @default(autoincrement())
-  /// NULL = non catégorisé. Le catalogue démarre plat, la catégorisation
-  /// arrive avec l'interface d'administration.
+  /// NULL = non catégorisé. Les catégories sont posées par le seed, sans écran
+  /// de gestion ; l'administrateur en choisit une, ou aucune (T-B1-03).
   categoryId  Int?    @map("category_id")
   label       String  @db.VarChar(150)
   description String?
@@ -417,6 +417,10 @@ model Product {
   category             ProductCategory?      @relation(fields: [categoryId], references: [id])
   interventionProducts InterventionProduct[]
 
+  /// ⚠️ `label` est unique PARMI LES PRODUITS ACTIFS - index partiel
+  /// `products_label_active_key`, migration 20261207120000. Rien à écrire ici :
+  /// le DSL ne connaît pas les index partiels, et un `@@unique` simple
+  /// interdirait de reprendre le nom d'un produit retiré de la vente.
   @@map("products")
 }
 

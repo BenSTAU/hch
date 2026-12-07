@@ -9,7 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { TriColonne } from "@/components/ui/tri-colonne";
+import { TriColonne } from "@/components/ui/sortable-header";
 import type { ForfaitAdmin } from "@/lib/db/queries/forfaits";
 import { formatDuree, formatPrixEuros } from "@/lib/format";
 import {

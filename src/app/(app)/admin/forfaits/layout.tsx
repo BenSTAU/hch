@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { CoquilleEspaceAdmin } from "@/components/layouts/coquille-espace-admin";
+import { CoquilleEspaceAdmin } from "@/components/layouts/admin-shell";
 
 /// Segment du catalogue des forfaits - écran **A3**.
 ///

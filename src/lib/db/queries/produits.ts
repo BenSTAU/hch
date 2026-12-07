@@ -3,7 +3,16 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { cache } from "react";
 
+import { champsModifies, detailsAudit, diffChamps } from "@/lib/audit/diff";
+import { writeAuditLog } from "@/lib/audit/log";
 import { db } from "@/lib/db/client";
+import { empreinteFiche } from "@/lib/db/empreinte";
+import {
+  PRISMA_FOREIGN_KEY_VIOLATION,
+  PRISMA_UNIQUE_VIOLATION,
+  isPrismaError,
+} from "@/lib/db/prisma-error";
+import type { SensTriProduits, TriProduits } from "@/lib/validations/produits";
 
 /// Produits additionnels - helpers métier, pas Server Actions.
 ///
@@ -192,7 +201,9 @@ export type ResultatLigne =
   | ({ ok: false } & EchecStock);
 
 /// L'intervention **du client**, si elle accepte encore une modification de
-/// panier. Lue dans la transaction, comme tout ce qui décide d'une écriture.
+/// panier. Lue dans la transaction, comme tout ce qui décide d'une écriture,
+/// et **tenue jusqu'au commit** : le schéma de `demarrerInterventionDuTech`,
+/// verrou de ligne puis relecture du statut sous le verrou.
 async function chargerInterventionModifiable(
   tx: Prisma.TransactionClient,
   params: { interventionId: number; clientId: string },
@@ -207,6 +218,26 @@ async function chargerInterventionModifiable(
 
   if (!intervention) return { ok: false, reason: "introuvable" };
   if (intervention.status !== STATUT_MODIFIABLE) {
+    return { ok: false, reason: "verrouillee" };
+  }
+
+  // Un démarrage commité entre la lecture ci-dessus et les écritures du panier
+  // les ferait atterrir sur une `IN_PROGRESS`. `FOR SHARE` suffit, rien ici
+  // n'écrit l'intervention : il bloque toute transition jusqu'au commit, et
+  // s'il attend celle d'une voisine, la relecture voit son statut. Toujours
+  // avant le verrou des produits, l'ordre de tous les chemins qui prennent les
+  // deux.
+  await tx.$queryRaw`
+    SELECT "id" FROM "interventions"
+    WHERE "id" = ${params.interventionId}
+    FOR SHARE
+  `;
+
+  const sousVerrou = await tx.intervention.findUniqueOrThrow({
+    where: { id: params.interventionId },
+    select: { status: true },
+  });
+  if (sousVerrou.status !== STATUT_MODIFIABLE) {
     return { ok: false, reason: "verrouillee" };
   }
 
@@ -366,4 +397,348 @@ export async function retirerProduitIntervention(params: {
       }),
     };
   });
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Vue d'administration - `US-PRODUIT-LISTER`, `-AJOUTER`, `-MODIFIER`, sur le
+// patron des forfaits (`queries/forfaits.ts`).
+// ─────────────────────────────────────────────────────────────────────────
+
+/// DTO d'administration : `isActive`, que la vue publique masque, la
+/// catégorie, et `version`, le jeton de la fiche ouverte.
+export type ProduitAdmin = {
+  id: number;
+  label: string;
+  description: string | null;
+  /// Chaîne à deux décimales, même motif que `ProduitVendable`.
+  price: string;
+  stock: number;
+  isActive: boolean;
+  categoryId: number | null;
+  /// Libellé de la catégorie, pour la liste. Hors du jeton : c'est
+  /// `categoryId` qui décrit la fiche.
+  categorie: string | null;
+  /// Opaque. Voir `src/lib/db/empreinte.ts`.
+  version: string;
+};
+
+/// Les champs qu'un administrateur saisit.
+export type ChampsProduit = {
+  label: string;
+  description: string | null;
+  price: string;
+  stock: number;
+  categoryId: number | null;
+  isActive: boolean;
+};
+
+/// La disponibilité n'est pas saisie à la création : `US-PRODUIT-AJOUTER` la
+/// pose en défaut.
+export type ChampsCreationProduit = Omit<ChampsProduit, "isActive">;
+
+const SELECTION_ADMIN = {
+  id: true,
+  label: true,
+  description: true,
+  price: true,
+  stock: true,
+  isActive: true,
+  categoryId: true,
+  category: { select: { label: true } },
+} satisfies Prisma.ProductSelect;
+
+type LigneProduit = Prisma.ProductGetPayload<{
+  select: typeof SELECTION_ADMIN;
+}>;
+
+/// La **seule** fabrique du DTO admin : le jeton envoyé au formulaire et celui
+/// recalculé à l'enregistrement portent sur les mêmes valeurs normalisées.
+///
+/// ⚠️ **Le stock est dans le jeton**, et c'est la règle de la SPEC : une vente
+/// qui le décrémente depuis l'ouverture de la fiche la périme, et
+/// l'enregistrement est refusé plutôt que d'écraser le stock vendu.
+function versProduitAdmin(ligne: LigneProduit): ProduitAdmin {
+  const price = ligne.price.toFixed(2);
+
+  return {
+    id: ligne.id,
+    label: ligne.label,
+    description: ligne.description,
+    price,
+    stock: ligne.stock,
+    isActive: ligne.isActive,
+    categoryId: ligne.categoryId,
+    categorie: ligne.category?.label ?? null,
+    version: empreinteFiche([
+      ligne.label,
+      ligne.description,
+      price,
+      ligne.stock,
+      ligne.isActive,
+      ligne.categoryId,
+    ]),
+  };
+}
+
+export const TAILLE_PAGE_PRODUITS = 10;
+
+export type PageProduits = {
+  produits: ProduitAdmin[];
+  page: number;
+  pages: number;
+  total: number;
+};
+
+/// Liste paginée du back-office, **inactifs inclus**, filtrable par catégorie
+/// et par nom (`US-PRODUIT-LISTER`).
+export async function listProduitsAdmin(params: {
+  page: number;
+  tri: TriProduits;
+  sens: SensTriProduits;
+  categorie: number | null;
+  recherche: string;
+}): Promise<PageProduits> {
+  const where: Prisma.ProductWhereInput = {};
+  if (params.categorie !== null) where.categoryId = params.categorie;
+  if (params.recherche !== "") {
+    where.label = { contains: params.recherche, mode: "insensitive" };
+  }
+
+  // La pagination se compte sur la liste FILTRÉE : sinon la dernière page
+  // d'un filtre étroit serait vide.
+  const total = await db.product.count({ where });
+  const pages = Math.max(1, Math.ceil(total / TAILLE_PAGE_PRODUITS));
+  const page = Math.min(Math.max(1, params.page), pages);
+
+  const lignes = await db.product.findMany({
+    where,
+    select: SELECTION_ADMIN,
+    orderBy: [{ [params.tri]: params.sens }, { id: "asc" }],
+    skip: (page - 1) * TAILLE_PAGE_PRODUITS,
+    take: TAILLE_PAGE_PRODUITS,
+  });
+
+  return { produits: lignes.map(versProduitAdmin), page, pages, total };
+}
+
+export async function lireProduitAdmin(
+  id: number,
+): Promise<ProduitAdmin | null> {
+  const ligne = await db.product.findUnique({
+    where: { id },
+    select: SELECTION_ADMIN,
+  });
+
+  return ligne ? versProduitAdmin(ligne) : null;
+}
+
+/// Compteurs de l'en-tête, maquette A4 (trois cartes sur quatre : le « panier
+/// moyen » n'a ni US ni définition).
+export type SyntheseProduits = {
+  actifs: number;
+  /// Actifs à stock nul : un produit désactivé n'est plus vendu, il n'est
+  /// donc pas « en rupture ».
+  enRupture: number;
+  categories: number;
+};
+
+export async function lireSyntheseProduits(): Promise<SyntheseProduits> {
+  const [actifs, enRupture, categories] = await Promise.all([
+    db.product.count({ where: { isActive: true } }),
+    db.product.count({ where: { isActive: true, stock: 0 } }),
+    db.productCategory.count(),
+  ]);
+
+  return { actifs, enRupture, categories };
+}
+
+export type CategorieProduit = { id: number; label: string };
+
+/// Les catégories posées par le seed : aucune US ne les gère, décision du
+/// 2026-10-16 ([[module-4-produits]], US-PRODUIT-MODIFIER).
+export async function listCategoriesProduits(): Promise<CategorieProduit[]> {
+  return db.productCategory.findMany({
+    select: { id: true, label: true },
+    orderBy: { label: "asc" },
+  });
+}
+
+type RefusEcriture = "nom_pris" | "categorie_invalide";
+
+export type ResultatCreationProduit =
+  | { ok: true; id: number; label: string }
+  | { ok: false; reason: RefusEcriture };
+
+export type ResultatModificationProduit =
+  | { ok: true; label: string; changements: string[] }
+  | { ok: false; reason: "introuvable" | "perime" | RefusEcriture };
+
+class EchecEcritureProduit extends Error {
+  constructor(readonly reason: RefusEcriture) {
+    super(reason);
+    this.name = "EchecEcritureProduit";
+  }
+}
+
+/// Enveloppe la **seule** écriture sur `products`, pas la transaction : une
+/// violation levée par `audit_logs` ne doit pas se lire « nom déjà pris ».
+/// L'unicité du nom actif tient à l'index partiel `products_label_active_key`,
+/// l'existence de la catégorie à la clé étrangère : la base arbitre, la
+/// requête traduit.
+async function ecritureProduit<T>(operation: Promise<T>): Promise<T> {
+  try {
+    return await operation;
+  } catch (erreur) {
+    if (isPrismaError(erreur, PRISMA_UNIQUE_VIOLATION)) {
+      throw new EchecEcritureProduit("nom_pris");
+    }
+    if (isPrismaError(erreur, PRISMA_FOREIGN_KEY_VIOLATION)) {
+      throw new EchecEcritureProduit("categorie_invalide");
+    }
+    throw erreur;
+  }
+}
+
+function traduireRefus(erreur: unknown): { ok: false; reason: RefusEcriture } {
+  if (erreur instanceof EchecEcritureProduit) {
+    return { ok: false, reason: erreur.reason };
+  }
+  throw erreur;
+}
+
+/// Ajout - `US-PRODUIT-AJOUTER`.
+export async function creerProduit(
+  champs: ChampsCreationProduit,
+  actorId: string,
+): Promise<ResultatCreationProduit> {
+  // `isActive` écrit explicitement : l'audit `CREATE` porte la valeur avec
+  // laquelle la fiche est née, sans relire le DDL.
+  const donnees = { ...champs, isActive: true };
+
+  try {
+    return await db.$transaction(async (tx) => {
+      const produit = await ecritureProduit(
+        tx.product.create({ data: donnees, select: { id: true, label: true } }),
+      );
+
+      await writeAuditLog(
+        {
+          entityType: "products",
+          entityId: String(produit.id),
+          action: "CREATE",
+          actorId,
+          details: detailsAudit({
+            label: { before: null, after: donnees.label },
+            description: { before: null, after: donnees.description },
+            price: { before: null, after: donnees.price },
+            stock: { before: null, after: donnees.stock },
+            categoryId: { before: null, after: donnees.categoryId },
+            isActive: { before: null, after: donnees.isActive },
+          }),
+        },
+        tx,
+      );
+
+      return { ok: true as const, id: produit.id, label: produit.label };
+    });
+  } catch (erreur) {
+    return traduireRefus(erreur);
+  }
+}
+
+/// Modification - `US-PRODUIT-MODIFIER`, désactivation, réactivation et stock
+/// compté compris. Le patron des forfaits (`modifierForfait`) : jeton contre
+/// la fiche ouverte depuis des minutes, `WHERE` porteur des valeurs lues
+/// contre la course des millisecondes, `count === 0` vaut refus.
+///
+/// Contre une vente concurrente, les deux étages tiennent : une vente
+/// commitée depuis l'ouverture change le stock, donc le jeton ; une vente qui
+/// commite pendant que cet `UPDATE` attend son verrou change le stock que le
+/// `WHERE` relit. Dans l'autre sens, la vente relit sous son verrou le stock
+/// que l'administrateur vient d'écrire.
+export async function modifierProduit(
+  entree: ChampsProduit & { id: number; version: string },
+  actorId: string,
+): Promise<ResultatModificationProduit> {
+  try {
+    return await db.$transaction(async (tx) => {
+      const ligne = await tx.product.findUnique({
+        where: { id: entree.id },
+        select: SELECTION_ADMIN,
+      });
+      if (!ligne) return { ok: false as const, reason: "introuvable" as const };
+
+      const avant = versProduitAdmin(ligne);
+      if (avant.version !== entree.version) {
+        return { ok: false as const, reason: "perime" as const };
+      }
+
+      const diff = diffChamps(
+        {
+          label: avant.label,
+          description: avant.description,
+          price: avant.price,
+          stock: avant.stock,
+          categoryId: avant.categoryId,
+          isActive: avant.isActive,
+        },
+        {
+          label: entree.label,
+          description: entree.description,
+          price: entree.price,
+          stock: entree.stock,
+          categoryId: entree.categoryId,
+          isActive: entree.isActive,
+        },
+      );
+      const changements = champsModifies(diff);
+
+      if (changements.length === 0) {
+        return { ok: true as const, label: avant.label, changements: [] };
+      }
+
+      // Les SEULS champs modifiés. Le stock est écrit tel que compté, jamais
+      // en delta : c'est l'inventaire de l'administrateur qui fait foi.
+      const data: Prisma.ProductUncheckedUpdateManyInput = {};
+      if ("label" in diff) data.label = entree.label;
+      if ("description" in diff) data.description = entree.description;
+      if ("price" in diff) data.price = entree.price;
+      if ("stock" in diff) data.stock = entree.stock;
+      if ("categoryId" in diff) data.categoryId = entree.categoryId;
+      if ("isActive" in diff) data.isActive = entree.isActive;
+
+      const ecriture = await ecritureProduit(
+        tx.product.updateMany({
+          where: {
+            id: ligne.id,
+            label: ligne.label,
+            description: ligne.description,
+            price: ligne.price,
+            stock: ligne.stock,
+            isActive: ligne.isActive,
+            categoryId: ligne.categoryId,
+          },
+          data,
+        }),
+      );
+      if (ecriture.count === 0) {
+        return { ok: false as const, reason: "perime" as const };
+      }
+
+      await writeAuditLog(
+        {
+          entityType: "products",
+          entityId: String(ligne.id),
+          action: "UPDATE",
+          actorId,
+          details: detailsAudit(diff),
+        },
+        tx,
+      );
+
+      return { ok: true as const, label: entree.label, changements };
+    });
+  } catch (erreur) {
+    return traduireRefus(erreur);
+  }
 }

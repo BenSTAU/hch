@@ -1,4 +1,4 @@
-import { Settings, Tag } from "lucide-react";
+import { Package, Settings, Tag } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 /// la page, sous la garde.
 const ICONES: Record<SegmentAdmin, typeof Tag> = {
   forfaits: Tag,
+  produits: Package,
   parametres: Settings,
 };
 

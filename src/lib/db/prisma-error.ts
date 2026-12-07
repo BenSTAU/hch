@@ -6,6 +6,9 @@ import "server-only";
 /// `handleServerError` créerait un comportement observable de plus.
 export const PRISMA_UNIQUE_VIOLATION = "P2002";
 export const PRISMA_RECORD_NOT_FOUND = "P2025";
+/// Clé étrangère sans cible : la catégorie choisie pour un produit n'existe
+/// pas, ou plus.
+export const PRISMA_FOREIGN_KEY_VIOLATION = "P2003";
 
 /// Reconnaissance par le `code` plutôt que par
 /// `Prisma.PrismaClientKnownRequestError` : ce type vient du client généré, et

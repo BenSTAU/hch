@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 import { NAV_ADMIN } from "./admin-navigation";
-import { CoquilleEspaceAdmin } from "./coquille-espace-admin";
+import { CoquilleEspaceAdmin } from "./admin-shell";
 
 describe("CoquilleEspaceAdmin", () => {
   it("rend le contenu de la page qu'elle enveloppe", () => {
@@ -56,7 +56,7 @@ describe("CoquilleEspaceAdmin", () => {
     expect(navigation).toBeInTheDocument();
   });
 
-  it("mène aux deux segments livrés", () => {
+  it("mène aux trois segments livrés", () => {
     render(
       <CoquilleEspaceAdmin actif="forfaits">
         <p>Catalogue</p>
@@ -66,6 +66,10 @@ describe("CoquilleEspaceAdmin", () => {
     expect(screen.getByRole("link", { name: "Forfaits" })).toHaveAttribute(
       "href",
       "/admin/forfaits",
+    );
+    expect(screen.getByRole("link", { name: "Produits" })).toHaveAttribute(
+      "href",
+      "/admin/produits",
     );
     expect(screen.getByRole("link", { name: "Paramètres" })).toHaveAttribute(
       "href",

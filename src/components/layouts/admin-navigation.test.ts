@@ -4,8 +4,8 @@
 //
 // Fichier promis par le plan validé de T-B1-01 et absent du livré, relevé par
 // la session vérificatrice (constat É1, puis F4 point 3). Le module était
-// couvert de biais par `coquille-espace-admin.test.tsx`, qui rend le composant
-// et vérifie les deux entrées livrées.
+// couvert de biais par `admin-shell.test.tsx`, qui rend le composant
+// et vérifie les entrées livrées.
 //
 // Ce qu'un oracle direct ajoute, et qui compte pour les onze écrans à venir :
 // la navigation ne doit jamais désigner une route qui n'existe pas. Chaque
@@ -17,7 +17,11 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CHEMIN_ADMIN_FORFAITS, CHEMIN_ADMIN_PARAMETRES } from "@/lib/routes";
+import {
+  CHEMIN_ADMIN_FORFAITS,
+  CHEMIN_ADMIN_PARAMETRES,
+  CHEMIN_ADMIN_PRODUITS,
+} from "@/lib/routes";
 
 import { NAV_ADMIN } from "./admin-navigation";
 
@@ -27,9 +31,10 @@ import { NAV_ADMIN } from "./admin-navigation";
 const RACINE_ROUTES = join(process.cwd(), "src", "app", "(app)");
 
 describe("NAV_ADMIN, les entrées livrées", () => {
-  it("mène aux deux segments de l'espace, et à rien d'autre", () => {
+  it("mène aux trois segments de l'espace, et à rien d'autre", () => {
     expect(NAV_ADMIN.map((entree) => entree.href)).toEqual([
       CHEMIN_ADMIN_FORFAITS,
+      CHEMIN_ADMIN_PRODUITS,
       CHEMIN_ADMIN_PARAMETRES,
     ]);
   });
@@ -40,6 +45,7 @@ describe("NAV_ADMIN, les entrées livrées", () => {
     // « forfaits » en minuscules dans la barre latérale.
     expect(NAV_ADMIN.map((entree) => entree.libelle)).toEqual([
       "Forfaits",
+      "Produits",
       "Paramètres",
     ]);
   });
