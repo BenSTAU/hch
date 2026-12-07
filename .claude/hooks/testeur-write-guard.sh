@@ -52,11 +52,19 @@ fi
 # Trace des refus : un testeur qui tente d'écrire hors périmètre est un signal
 # sur le dispositif, pas un incident à avaler. C'est aussi la preuve, pour le
 # jury, que le cloisonnement s'applique au lieu d'être seulement déclaré.
+# TESTEUR_REFUS_LOG n'est posé que par le harnais, pour ne pas mêler ses refus
+# synthétiques à la preuve ; l'environnement d'un hook vient de Claude Code,
+# aucune commande du testeur ne peut le fixer.
 refuse() {
-  mkdir -p .claude/logs 2>/dev/null
+  log=${TESTEUR_REFUS_LOG:-.claude/logs/testeur-refus.log}
+  mkdir -p "$(dirname "$log")" 2>/dev/null
   printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$acteur" "$tool" "$(printf '%s' "$2" | head -c 200)" \
-    >> .claude/logs/testeur-refus.log 2>/dev/null
+    >> "$log" 2>/dev/null
   echo "$1" >&2
+  # Fail-closed n'est visible que si le bloqué sait pourquoi et comment sortir.
+  if [ "$acteur" != "testeur" ]; then
+    echo "Session principale : une passe de l'agent testeur est en cours (sentinelle .claude/.testeur-actif, levée à son lancement, retirée à sa fin). Attends sa fin. Si elle reste après un plantage, Benjamin la supprime hors de Claude Code : ni Write, ni Bash, ni PowerShell ne le peuvent pendant la fenêtre." >&2
+  fi
   exit 2
 }
 
@@ -140,11 +148,11 @@ case "$tool" in
     fi
 
     # Liste blanche stricte, ancrée en début de commande.
-    if printf '%s' "$cmd" | grep -qE '^(pnpm (test|test:e2e|typecheck|lint)( |$)|pnpm exec vitest( |$)|pnpm exec playwright (test|show-report)( |$)|npx playwright (test|show-report)( |$)|git (status|diff|log|show|ls-files|branch)( |$))'; then
+    if printf '%s' "$cmd" | grep -qE '^(pnpm (test|test:coverage|test:e2e|typecheck|lint)( |$)|pnpm exec vitest( |$)|pnpm exec playwright (test|show-report)( |$)|npx playwright (test|show-report)( |$)|git (status|diff|log|show|ls-files|branch)( |$))'; then
       exit 0
     fi
 
-    refuse "Bash refusé pour l'agent testeur. Autorisé : pnpm test / test:e2e / typecheck / lint, vitest, playwright test, et git en lecture (status, diff, log, show, ls-files, branch)." "$cmd"
+    refuse "Bash refusé pour l'agent testeur. Autorisé : pnpm test / test:coverage / test:e2e / typecheck / lint, vitest, playwright test, et git en lecture (status, diff, log, show, ls-files, branch)." "$cmd"
     ;;
 
   PowerShell)

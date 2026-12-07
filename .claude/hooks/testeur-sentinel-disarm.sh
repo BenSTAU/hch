@@ -22,18 +22,19 @@ cd "$(dirname "$0")/../.." || exit 0
 
 payload=$(cat)
 
-# Première occurrence, pas la dernière : `background_tasks` liste l'agent_type
-# de TOUS les agents en cours. La fin d'un autre agent pendant la passe porte
-# donc "testeur" plus loin dans son payload.
-first() {
-  printf '%s' "$payload" \
-    | grep -o '"'"$1"'"[[:space:]]*:[[:space:]]*"[^"]*"' \
-    | head -n 1 \
-    | sed 's/^.*:[[:space:]]*"//; s/"$//'
-}
-
-if [ "$(first hook_event_name)" = "SubagentStop" ] &&
-  [ "$(first agent_type)" = "testeur" ]; then
+# Lecture du JSON par Node, pas par motif : `background_tasks` liste
+# l'agent_type de TOUS les agents en cours, et un motif qui prendrait la
+# première ou la dernière occurrence dépendrait de l'ordre des clés, qui
+# n'est pas un contrat. Seuls les champs de premier niveau comptent. Node ne
+# coûte qu'ici, à la fin d'un agent, jamais sur les appels d'outil.
+# Payload illisible ou Node absent : rien n'est retiré, fail-closed.
+if printf "%s" "$payload" | node -e '
+  let d = "";
+  process.stdin.on("data", (c) => (d += c));
+  process.stdin.on("end", () => {
+    const p = JSON.parse(d);
+    process.exit(p.hook_event_name === "SubagentStop" && p.agent_type === "testeur" ? 0 : 1);
+  });' 2>/dev/null; then
   rm -f .claude/.testeur-actif 2>/dev/null
 fi
 

@@ -29,10 +29,11 @@ ARMED_BY_US=0
 LOG=.claude/logs/testeur-refus.log
 LOG_SAVE=$(mktemp)
 LOG_EXISTED=0
+export TESTEUR_REFUS_LOG="$(mktemp)"
 [ -f "$LOG" ] && { cp "$LOG" "$LOG_SAVE"; LOG_EXISTED=1; }
 restore_log() {
   if [ "$LOG_EXISTED" -eq 1 ]; then cp "$LOG_SAVE" "$LOG"; else rm -f "$LOG"; fi
-  rm -f "$LOG_SAVE"
+  rm -f "$LOG_SAVE" "$TESTEUR_REFUS_LOG"
 }
 if [ ! -f "$SENTINEL" ]; then
   mkdir -p .claude 2>/dev/null
