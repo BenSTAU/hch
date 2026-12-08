@@ -94,6 +94,47 @@ describe("consumeRateLimit contre PostgreSQL", () => {
     expect(await lignes(key)).toBe(3);
   });
 
+  it("ne fait pas attendre une AUTRE clé (le verrou est porté par la clé)", async () => {
+    // Miroir du test suivant, et le seul qui distingue un verrou PAR CLÉ d'un
+    // verrou global : `pg_advisory_xact_lock(0)` passerait les trois autres
+    // tests du fichier, et sérialiserait toutes les inscriptions du site
+    // derrière un compteur. L'intention d'ADR-018 et du plan de T-B1-04 est
+    // « les seules requêtes de la même clé ».
+    const tenue = cle("verrou-autre-cle");
+    const libre = cle("cle-independante");
+    const autre = new PrismaClient();
+    let relacher: () => void = () => {};
+    const tenu = new Promise<void>((resolve) => {
+      relacher = resolve;
+    });
+    let verrouPose: () => void = () => {};
+    const pose = new Promise<void>((resolve) => {
+      verrouPose = resolve;
+    });
+
+    const transactionTierce = autre.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${tenue}, 0))`;
+        verrouPose();
+        await tenu;
+      },
+      { timeout: 20_000 },
+    );
+
+    await pose;
+    const debut = Date.now();
+    await expect(consumeRateLimit(libre, 3, UNE_HEURE)).resolves.toEqual({
+      allowed: true,
+    });
+    // Généreux pour le tunnel SSH. Le test suivant prouve l'inverse sur la
+    // clé tenue : toujours en attente au bout d'une seconde.
+    expect(Date.now() - debut).toBeLessThan(3_000);
+
+    relacher();
+    await transactionTierce;
+    await autre.$disconnect();
+  }, 30_000);
+
   it("attend qu'une autre transaction relâche la clé avant de compter", async () => {
     // Preuve du mécanisme, pas seulement de l'effet : une autre connexion tient
     // le verrou consultatif de la clé, l'appel doit attendre son commit.

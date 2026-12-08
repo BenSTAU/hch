@@ -135,6 +135,89 @@ describe("plafond de concurrence (ADR-018 §5)", () => {
   });
 });
 
+// Le plafond d'ADR-018 §5 borne la MÉMOIRE : « au plus 4 hachages simultanés,
+// soit ~76 Mo au pire ». La vérification d'un hash Argon2id alloue la même
+// mémoire que sa production, et c'est elle qui tourne sur le chemin chaud de la
+// connexion. Le bloc ci-dessus ne compte que les productions ; si les
+// vérifications tiraient sur un autre budget, le pire cas doublerait sans
+// qu'aucun test ne bouge.
+describe("plafond de concurrence, vérifications comprises (ADR-018 §5)", () => {
+  it("compte les vérifications dans le même budget de 4", async () => {
+    const reel = await vi.importActual<typeof import("argon2")>("argon2");
+    const enSuspens: Array<() => void> = [];
+    argon2Hash.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          enSuspens.push(() => resolve("$argon2id$fictif"));
+        }),
+    );
+    const laisserTourner = () => new Promise((r) => setTimeout(r, 0));
+
+    try {
+      const hachages = Array.from({ length: 4 }, (_, i) =>
+        hashPassword(`mot-de-passe-${i}`),
+      );
+      await laisserTourner();
+      expect(argon2Hash).toHaveBeenCalledTimes(4);
+
+      const verifications = Array.from({ length: 2 }, () =>
+        verifyPassword("un-vrai-mot-de-passe", HASH),
+      );
+      await laisserTourner();
+      // Les quatre jetons sont pris : aucune vérification n'a le droit de
+      // commencer, sinon six calculs de 19 Mio tournent de front.
+      expect(argon2Verify).not.toHaveBeenCalled();
+
+      // Un hachage se termine : la vérification en tête de file prend sa place.
+      enSuspens.shift()!();
+      await laisserTourner();
+      expect(argon2Verify).toHaveBeenCalledTimes(1);
+
+      while (enSuspens.length > 0) {
+        enSuspens.shift()!();
+        await laisserTourner();
+      }
+      await expect(Promise.all(hachages)).resolves.toHaveLength(4);
+      await expect(Promise.all(verifications)).resolves.toEqual([true, true]);
+    } finally {
+      // `mockClear` de l'`afterEach` n'efface que les appels, pas
+      // l'implémentation : sans cette restitution, les tests suivants
+      // hacheraient dans le vide.
+      argon2Hash.mockImplementation(reel.hash);
+      argon2Verify.mockImplementation(reel.verify);
+    }
+  });
+});
+
+describe("panne du module natif : les causes de refus restent indiscernables", () => {
+  it("refuse sans lever quand le leurre lui-même échoue", async () => {
+    // Mode de panne réaliste : `argon2` est un module natif, et c'est
+    // exactement le piège que le dépôt a déjà payé sur `bcrypt` sous Alpine
+    // (prébuild musl absent, `onlyBuiltDependencies`). Dans cet état, les deux
+    // chemins ne répondent PAS la même chose : un compte existant avec un
+    // mauvais mot de passe est absorbé par le `try/catch` de `verifyPassword`
+    // et rend `false`, donc le message générique ; un email inconnu passe par
+    // `verifyDecoy`, hors de ce `try`, et la panne remonte jusqu'à
+    // `next-safe-action`, qui rend un `serverError`. L'écart de message dit
+    // alors si l'adresse a un compte - l'oracle que la Constitution §4.2 et
+    // ADR-018 §6 ferment.
+    const reel = await vi.importActual<typeof import("argon2")>("argon2");
+    const erreur = vi.spyOn(console, "error").mockImplementation(() => {});
+    argon2Verify.mockRejectedValue(new Error("panne du module natif"));
+
+    try {
+      await expect(verifyPassword("peu-importe", HASH)).resolves.toBe(false);
+      await expect(verifyPassword("peu-importe", null)).resolves.toBe(false);
+      await expect(
+        verifyPassword("peu-importe", "format-inconnu"),
+      ).resolves.toBe(false);
+    } finally {
+      argon2Verify.mockImplementation(reel.verify);
+      erreur.mockRestore();
+    }
+  });
+});
+
 describe("bcrypt hérité, troncature à 72 octets", () => {
   it("un hash bcrypt hérité ne lit que les 72 premiers octets", async () => {
     // Comportement de bcrypt, constaté : il reste vrai pour les comptes non

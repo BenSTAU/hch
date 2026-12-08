@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
+import commonPasswords from "./common-passwords.json";
 import { checkPasswordPolicy } from "./password-policy";
 
 const CAMILLE = {
@@ -78,5 +79,41 @@ describe("checkPasswordPolicy : termes du contexte (ADR-018 §4)", () => {
     expect(
       checkPasswordPolicy("cdurand-velo-rouge", { email: "c.durand@x.test" }),
     ).toEqual({ ok: false, reason: "context" });
+  });
+});
+
+// La liste est une DONNÉE, et la comparaison qui l'exploite est une égalité
+// exacte sur la forme NFC passée en minuscules
+// (`password-policy.ts`). Une entrée qui sort de ces invariants ne bloque donc
+// RIEN, en silence : une majuscule ne sera jamais rencontrée, une entrée de
+// moins de 12 points de code est déjà refusée par la longueur, une entrée en
+// NFD ne correspondra jamais à une saisie normalisée. Rien ne le vérifiait, et
+// la régénération décrite dans `docs/external/common-passwords.md` est
+// manuelle.
+describe("liste embarquée : invariants du filtrage (T-B1-04)", () => {
+  const entrees: readonly string[] = commonPasswords;
+
+  it("porte le nombre d'entrées annoncé par `docs/external/common-passwords.md`", () => {
+    expect(entrees).toHaveLength(1197);
+  });
+
+  it("n'a que des entrées en minuscules", () => {
+    expect(entrees.filter((e) => e !== e.toLowerCase())).toEqual([]);
+  });
+
+  it("n'a que des entrées en forme NFC", () => {
+    expect(entrees.filter((e) => e !== e.normalize("NFC"))).toEqual([]);
+  });
+
+  it("n'a que des entrées de 12 à 128 points de code, les bornes de la politique", () => {
+    const horsBornes = entrees.filter((e) => {
+      const longueur = [...e].length;
+      return longueur < 12 || longueur > 128;
+    });
+    expect(horsBornes).toEqual([]);
+  });
+
+  it("n'a aucun doublon", () => {
+    expect(new Set(entrees).size).toBe(entrees.length);
   });
 });

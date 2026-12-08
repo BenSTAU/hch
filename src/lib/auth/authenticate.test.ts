@@ -221,6 +221,29 @@ describe("authenticateWithPassword - migration des hashs au login", () => {
     erreur.mockRestore();
   });
 
+  it("ne migre rien sur un hash hors de la fourchette, même avec le bon mot de passe", async () => {
+    // Croisement des deux règles d'ADR-018 §5 et §3 : un hash qui annonce des
+    // paramètres démesurés est refusé sans calcul, donc la connexion échoue,
+    // donc il n'y a pas de connexion réussie à migrer. Ce test tient l'ordre
+    // des deux gardes : un recalcul placé avant le contrôle de fourchette
+    // ferait payer le coût annoncé par un hash corrompu.
+    const erreur = vi.spyOn(console, "error").mockImplementation(() => {});
+    const demesure = (await hashPassword("bon-mot-de-passe")).replace(
+      /m=\d+,t=\d+,p=\d+/,
+      "m=4194304,t=2,p=1",
+    );
+    findUserForLogin.mockResolvedValue(avecHash(demesure));
+
+    const result = await authenticateWithPassword(
+      "admin@homecyclhome.fr",
+      "bon-mot-de-passe",
+    );
+
+    expect(result.ok).toBe(false);
+    expect(replaceLocalPasswordHash).not.toHaveBeenCalled();
+    erreur.mockRestore();
+  });
+
   it("migre un mot de passe bcrypt non normalisé sur sa forme NFC", async () => {
     // ADR-018, Conséquences : vérifié tel que saisi, puis recalculé sur la
     // forme NFC. Ensuite, les deux compositions ouvrent le compte.
