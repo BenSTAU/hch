@@ -418,6 +418,33 @@ describe("signup : course sur l'index unique de `users.email`", () => {
 });
 
 describe("signup : validation", () => {
+  it("refuse un mot de passe courant, sur le champ, sans hacher ni créer", async () => {
+    const result = await soumettre({
+      ...FORMULAIRE,
+      password: "qwerty123456",
+      passwordConfirmation: "qwerty123456",
+    });
+
+    expect(JSON.stringify(result?.validationErrors)).toContain(
+      "Ce mot de passe fait partie des plus courants : choisissez-en un autre",
+    );
+    expect(hashPassword).not.toHaveBeenCalled();
+    expect(createLocalAccount).not.toHaveBeenCalled();
+  });
+
+  it("refuse un mot de passe qui contient le nom saisi, et dit pourquoi", async () => {
+    const result = await soumettre({
+      ...FORMULAIRE,
+      password: "durand-et-son-velo",
+      passwordConfirmation: "durand-et-son-velo",
+    });
+
+    expect(JSON.stringify(result?.validationErrors)).toContain(
+      "Le mot de passe ne doit contenir ni votre nom, ni votre prénom, ni votre adresse email, ni le nom du service",
+    );
+    expect(createLocalAccount).not.toHaveBeenCalled();
+  });
+
   it("refuse deux mots de passe différents sans toucher à la base", async () => {
     const result = await soumettre({
       ...FORMULAIRE,

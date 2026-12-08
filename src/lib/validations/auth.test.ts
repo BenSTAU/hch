@@ -44,7 +44,7 @@ describe("LOGIN_REFUSED_MESSAGE", () => {
   });
 });
 
-describe("loginSchema — validation", () => {
+describe("loginSchema : validation", () => {
   it("accepte des identifiants bien formés", () => {
     const parsed = loginSchema.safeParse({
       email: "admin@homecyclhome.fr",
@@ -91,11 +91,10 @@ describe("loginSchema — validation", () => {
   });
 
   it("n'impose aucune longueur maximale au mot de passe", () => {
-    // Comportement CONSTATÉ, pas approuvé. Couplé à la troncature bcrypt à 72
-    // octets (cf. password.adversarial.test.ts), l'absence de `.max()` fait
-    // qu'à l'inscription deux mots de passe distincts ouvriront le même
-    // compte. Ici, à la connexion, l'absence de borne est sans danger direct ;
-    // c'est le schéma d'inscription (T-V3) qui devra en poser une.
+    // Comportement CONSTATÉ, et voulu : la politique (12 à 128 caractères,
+    // ADR-018 §4) vit à l'inscription, pas à la connexion, qui révélerait
+    // sinon la règle appliquée aux comptes existants. Le corps d'une Server
+    // Action est de toute façon borné par Next.
     expect(
       loginSchema.safeParse({ email: "a@b.fr", password: "x".repeat(5000) })
         .success,
@@ -105,7 +104,7 @@ describe("loginSchema — validation", () => {
   it("refuse un email entouré d'espaces au lieu de les retirer", () => {
     // Comportement CONSTATÉ. Un email copié-collé depuis un client de
     // messagerie traîne souvent une espace. L'utilisateur reçoit ici « Format
-    // d'adresse email invalide », qui est au moins actionnable — à la
+    // d'adresse email invalide », qui est au moins actionnable : à la
     // différence du cas de casse ci-dessous.
     expect(
       loginSchema.safeParse({
@@ -116,7 +115,7 @@ describe("loginSchema — validation", () => {
   });
 });
 
-describe("loginSchema — normalisation de l'email", () => {
+describe("loginSchema : normalisation de l'email", () => {
   it("ramène l'email en minuscules avant toute recherche en base", () => {
     // ⚠️ `users.email` est une VARCHAR sous index unique ordinaire, que
     // Postgres compare octet par octet : sans normalisation, une saisie
@@ -147,7 +146,7 @@ describe("loginSchema — normalisation de l'email", () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// Inscription — T-V3-02, `US-COMPTE-CREER`.
+// Inscription : T-V3-02, `US-COMPTE-CREER`.
 // ───────────────────────────────────────────────────────────────────────────
 
 const VALIDE = {
@@ -158,7 +157,7 @@ const VALIDE = {
   passwordConfirmation: "un-mot-de-passe-long",
 };
 
-describe("signupSchema — cas nominal", () => {
+describe("signupSchema : cas nominal", () => {
   it("accepte un formulaire bien rempli", () => {
     expect(signupSchema.safeParse(VALIDE).success).toBe(true);
   });
@@ -194,7 +193,7 @@ describe("signupSchema — cas nominal", () => {
   });
 });
 
-describe("signupSchema — messages imposés par la SPEC", () => {
+describe("signupSchema : messages imposés par la SPEC", () => {
   it("refuse un email mal formé avec « Email invalide »", () => {
     // US-COMPTE-CREER §Cas d'erreur, module-1-utilisateurs.md:169. Le texte est
     // dans la SPEC, il ne se reformule pas.
@@ -266,40 +265,85 @@ describe("signupSchema — messages imposés par la SPEC", () => {
   });
 });
 
-describe("signupSchema — bornes", () => {
-  it("plafonne le mot de passe à 72 OCTETS", () => {
-    // Dette pré-enregistrée par ce fichier même (cf. « n'impose aucune longueur
-    // maximale » plus haut) : bcrypt tronque silencieusement à 72 octets. Sans
-    // borne, deux mots de passe distincts de 80 caractères ouvriraient le même
-    // compte — et l'utilisateur croirait avoir choisi le second.
+describe("signupSchema : bornes", () => {
+  it("plafonne le mot de passe à 128 caractères (ADR-018 §4)", () => {
     const parsed = signupSchema.safeParse({
       ...VALIDE,
-      password: "a".repeat(73),
-      passwordConfirmation: "a".repeat(73),
+      password: "a".repeat(129),
+      passwordConfirmation: "a".repeat(129),
     });
 
     expect(parsed.success).toBe(false);
-    expect(JSON.stringify(parsed.error)).toContain("72");
+    expect(JSON.stringify(parsed.error)).toContain(
+      "Mot de passe : 128 caractères maximum",
+    );
   });
 
-  it("compte en octets, pas en caractères", () => {
-    // 24 emoji de 4 octets font 96 octets pour 24 « caractères » perçus. Une
-    // borne posée sur `.length` laisserait passer la troncature.
-    const parsed = signupSchema.safeParse({
-      ...VALIDE,
-      password: "🚲".repeat(24),
-      passwordConfirmation: "🚲".repeat(24),
-    });
-
-    expect(parsed.success).toBe(false);
-  });
-
-  it("accepte exactement 72 octets", () => {
+  it("accepte exactement 128 caractères, accentués compris", () => {
+    // La borne de 72 OCTETS de bcrypt est levée : 128 « é » pèsent 256
+    // octets et passent (ADR-018, Conséquences positives).
     expect(
       signupSchema.safeParse({
         ...VALIDE,
-        password: "a".repeat(72),
-        passwordConfirmation: "a".repeat(72),
+        password: "é".repeat(128),
+        passwordConfirmation: "é".repeat(128),
+      }).success,
+    ).toBe(true);
+  });
+
+  it("compte en points de code, pas en unités UTF-16", () => {
+    // NIST compte chaque point de code Unicode pour un caractère. `.length`
+    // compte « 🚲 » deux fois : 12 vélos y feraient 24, et 100 vélos
+    // dépasseraient 128 à tort.
+    const douzeVelos = "🚲".repeat(12);
+    expect(
+      signupSchema.safeParse({
+        ...VALIDE,
+        password: douzeVelos,
+        passwordConfirmation: douzeVelos,
+      }).success,
+    ).toBe(true);
+    const centVelos = "🚲".repeat(100);
+    expect(
+      signupSchema.safeParse({
+        ...VALIDE,
+        password: centVelos,
+        passwordConfirmation: centVelos,
+      }).success,
+    ).toBe(true);
+    const onzeVelos = "🚲".repeat(11);
+    expect(
+      signupSchema.safeParse({
+        ...VALIDE,
+        password: onzeVelos,
+        passwordConfirmation: onzeVelos,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("compte la longueur APRÈS normalisation NFC", () => {
+    // Onze « é » décomposés font 22 points de code en NFD, 11 en NFC : la
+    // règle se juge sur la forme qui sera hachée (ADR-018 §4).
+    const onzeAccentsDecomposes = "é".repeat(11).normalize("NFD");
+    expect(onzeAccentsDecomposes.length).toBe(22);
+    expect(
+      signupSchema.safeParse({
+        ...VALIDE,
+        password: onzeAccentsDecomposes,
+        passwordConfirmation: onzeAccentsDecomposes,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rapproche mot de passe et confirmation sur leur forme NFC", () => {
+    // Saisis depuis deux claviers, les deux champs peuvent composer le même
+    // accent autrement : ils ne diffèrent pas pour l'utilisateur.
+    const nfc = "café-du-matin-au-port";
+    expect(
+      signupSchema.safeParse({
+        ...VALIDE,
+        password: nfc,
+        passwordConfirmation: nfc.normalize("NFD"),
       }).success,
     ).toBe(true);
   });
@@ -307,7 +351,7 @@ describe("signupSchema — bornes", () => {
   it("plafonne l'email à la largeur de la colonne", () => {
     // `users.email` est une VARCHAR(180) (prisma/schema.prisma:52). Sans borne
     // ici, le refus viendrait de Postgres, donc après le bcrypt et l'insertion
-    // — une erreur 500 au lieu d'un message de formulaire.
+    // : une erreur 500 au lieu d'un message de formulaire.
     const parsed = signupSchema.safeParse({
       ...VALIDE,
       email: `${"a".repeat(180)}@example.test`,
@@ -405,7 +449,7 @@ describe("normaliserTelephoneFr", () => {
     expect(normaliserTelephoneFr("0033612345678")).toBe("+33612345678");
   });
 
-  it("rend undefined sur une saisie vide — le champ est facultatif", () => {
+  it("rend undefined sur une saisie vide : le champ est facultatif", () => {
     // `""` en base ferait échouer le CHECK ; NULL le traverse.
     expect(normaliserTelephoneFr("")).toBeUndefined();
     expect(normaliserTelephoneFr("   ".trim())).toBeUndefined();
@@ -420,7 +464,7 @@ describe("normaliserTelephoneFr", () => {
   });
 });
 
-describe("signupSchema — téléphone", () => {
+describe("signupSchema : téléphone", () => {
   const BASE = {
     firstname: "Camille",
     lastname: "Durand",
@@ -429,7 +473,7 @@ describe("signupSchema — téléphone", () => {
     passwordConfirmation: "un-mot-de-passe-long",
   };
 
-  it("reste facultatif — `/inscription` ne le demande pas", () => {
+  it("reste facultatif : `/inscription` ne le demande pas", () => {
     expect(signupSchema.safeParse(BASE).success).toBe(true);
   });
 

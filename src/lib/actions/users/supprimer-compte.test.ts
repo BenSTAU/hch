@@ -179,13 +179,26 @@ describe("supprimerCompte", () => {
     expect(pseudonymiserCompte).not.toHaveBeenCalled();
   });
 
-  it("refuse un mot de passe démesuré avant d'atteindre bcrypt", async () => {
-    // bcrypt hache tout ce qu'on lui donne alors qu'il ne lit que 72 octets :
-    // sans cette borne, un appelant offre au serveur un hachage arbitrairement
-    // coûteux sur un endpoint POST public.
-    const resultat = await supprimerCompte({ motDePasse: "a".repeat(201) });
+  it("refuse un mot de passe démesuré avant d'atteindre le hachage", async () => {
+    // Sans cette borne, un appelant offre au serveur un hachage d'une entrée
+    // arbitrairement longue sur un endpoint POST public. La borne est celle
+    // de la politique (ADR-018 §4) : aucun mot de passe valide ne la dépasse.
+    const resultat = await supprimerCompte({ motDePasse: "a".repeat(129) });
 
     expect(resultat?.validationErrors).toBeDefined();
     expect(pseudonymiserCompte).not.toHaveBeenCalled();
+  });
+
+  it("accepte un mot de passe valide de 128 caractères hors du plan de base", async () => {
+    // 128 vélos font 128 points de code, donc un mot de passe que la politique
+    // accepte, mais 256 unités UTF-16 : l'ancienne borne `.max(200)` les
+    // refusait, et ce compte n'aurait jamais pu se supprimer.
+    pseudonymiserCompte.mockResolvedValue({ ok: true });
+    // Le succès redirige, par throw.
+    await supprimerCompte({ motDePasse: "🚲".repeat(128) }).catch(() => {});
+
+    expect(pseudonymiserCompte).toHaveBeenCalledWith(
+      expect.objectContaining({ motDePasse: "🚲".repeat(128) }),
+    );
   });
 });
