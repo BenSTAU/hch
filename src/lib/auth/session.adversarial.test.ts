@@ -139,6 +139,7 @@ describe("readSessionToken — jetons forgés et rejoués", () => {
     await expect(readSessionToken()).resolves.toEqual({
       sub: "user-1",
       roles: ["ROLE_ADMIN"],
+      iat: expect.any(Number),
     });
   });
 });
@@ -174,6 +175,7 @@ describe("readSessionToken — charge utile mal formée", () => {
     await expect(readSessionToken()).resolves.toEqual({
       sub: "user-1",
       roles: ["ROLE_ADMIN"],
+      iat: expect.any(Number),
     });
   });
 
@@ -203,10 +205,11 @@ describe("readSessionToken — charge utile mal formée", () => {
     await expect(readSessionToken()).resolves.toEqual({
       sub: "user-1",
       roles: ["ROLE_CLIENT"],
+      iat: expect.any(Number),
     });
   });
 
-  it("ne remonte que `sub` et `roles`, jamais les revendications surnuméraires", async () => {
+  it("ne remonte que `sub`, `roles` et `iat`, jamais les revendications surnuméraires", async () => {
     // Un jeton forgé par une version future du code, ou par un composant
     // tiers, pourrait porter des revendications supplémentaires. La DAL ne
     // doit exposer que ce qu'elle a promis dans `SessionPayload`.
@@ -221,7 +224,8 @@ describe("readSessionToken — charge utile mal formée", () => {
     );
     store.get.mockReturnValue({ value: token });
     const payload = await readSessionToken();
-    expect(Object.keys(payload ?? {}).sort()).toEqual(["roles", "sub"]);
+    // `iat` s'y ajoute depuis T-B1-04 : la révocation d'ADR-018 §8 le compare.
+    expect(Object.keys(payload ?? {}).sort()).toEqual(["iat", "roles", "sub"]);
   });
 });
 

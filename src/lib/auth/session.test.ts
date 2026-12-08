@@ -148,6 +148,7 @@ describe("readSessionToken : pourquoi le test de signature est intermittent", ()
     await expect(readSessionToken()).resolves.toEqual({
       sub: "user-1",
       roles: ["ROLE_ADMIN"],
+      iat: expect.any(Number),
     });
   });
 

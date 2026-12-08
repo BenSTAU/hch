@@ -230,6 +230,8 @@ describe("portée de `cache()` : la mémoïsation ne franchit pas la requête", 
       // ce test. Si le compteur restait à 1, la valeur serait retenue quelque
       // part au-delà de la requête, et la session d'un utilisateur pourrait
       // être servie à un autre.
+      // Depuis T-B1-04, `verifySession` lit le compte : il en faut un.
+      findUserById.mockResolvedValue(COMPTE);
       readSessionToken.mockResolvedValue({
         sub: "user-1",
         roles: ["ROLE_TECH"],
@@ -252,6 +254,7 @@ describe("portée de `cache()` : la mémoïsation ne franchit pas la requête", 
       readSessionToken.mockResolvedValue(null);
       await expect(verifySession()).rejects.toThrow("NEXT_REDIRECT:/connexion");
 
+      findUserById.mockResolvedValue(COMPTE);
       readSessionToken.mockResolvedValue({ sub: "user-1", roles: [] });
       await expect(verifySession()).resolves.toEqual({
         sub: "user-1",

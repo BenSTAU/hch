@@ -26,6 +26,9 @@ function secret(): Uint8Array {
 export type SessionPayload = {
   sub: string;
   roles: string[];
+  /// Date d'émission, en secondes entières (`jose`). C'est elle que compare
+  /// la révocation d'ADR-018 §8 (`src/lib/auth/dal.ts`).
+  iat: number;
 };
 
 export async function createSession(
@@ -68,15 +71,21 @@ export async function readSessionToken(): Promise<SessionPayload | null> {
     });
     const sub = payload.sub;
     const roles = payload["roles"];
+    const iat = payload.iat;
     // `sub` non vide : la chaîne vide est une chaîne, et elle traverserait le
     // `typeof`. Elle atteindrait `findUserById("")` sur une colonne UUID, que
     // Postgres rejette en 22P02 — une erreur 500 là où une redirection est
     // attendue.
     if (typeof sub !== "string" || sub.length === 0) return null;
     if (!Array.isArray(roles)) return null;
+    // Sans date d'émission, la révocation n'aurait rien à comparer : un tel
+    // jeton survivrait à toute réinitialisation. `createSession` en pose
+    // toujours une.
+    if (typeof iat !== "number" || !Number.isFinite(iat)) return null;
     return {
       sub,
       roles: roles.filter((r): r is string => typeof r === "string"),
+      iat,
     };
   } catch {
     return null;

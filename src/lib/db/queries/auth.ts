@@ -275,6 +275,7 @@ export async function findUserById(id: string) {
       firstname: true,
       lastname: true,
       roles: true,
+      sessionsRevokedAt: true,
     },
   });
 }
