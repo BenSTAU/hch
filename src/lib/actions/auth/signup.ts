@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { safeNextPath } from "@/lib/auth/next-path";
 import { hashPassword } from "@/lib/auth/password";
+import { checkPasswordPolicy } from "@/lib/auth/password-policy";
 import {
   generateVerificationToken,
   verificationTokenExpiry,
@@ -23,7 +24,25 @@ import {
   consumeRateLimit,
 } from "@/lib/rate-limit";
 import { actionClient } from "@/lib/safe-action";
-import { signupSchema } from "@/lib/validations/auth";
+import { PASSWORD_POLICY_MESSAGES, signupSchema } from "@/lib/validations/auth";
+
+/// Le schéma partagé, plus la liste noire et les termes du contexte (ADR-018
+/// §4), qui restent sur le serveur. Un refus porte sur le champ mot de passe
+/// et dit pourquoi ; il précède tout hachage et toute lecture du compte.
+const signupServerSchema = signupSchema.superRefine((data, ctx) => {
+  const verdict = checkPasswordPolicy(data.password, {
+    email: data.email,
+    firstname: data.firstname,
+    lastname: data.lastname,
+  });
+  if (!verdict.ok) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["password"],
+      message: PASSWORD_POLICY_MESSAGES[verdict.reason],
+    });
+  }
+});
 
 /// Écran unique de sortie, pour les trois issues. Deux retours distincts
 /// seraient un oracle d'énumération : soumettre une adresse suffirait à savoir
@@ -33,7 +52,7 @@ const AFTER_SIGNUP = "/inscription/confirmation";
 /// Aucune écriture dans `audit_logs` : Constitution §4.2 borne le journal aux
 /// suppressions, modifications tarifaires et anonymisations.
 export const signup = actionClient
-  .inputSchema(signupSchema)
+  .inputSchema(signupServerSchema)
   .action(async ({ parsedInput }) => {
     const { firstname, lastname, email, password, phone } = parsedInput;
 

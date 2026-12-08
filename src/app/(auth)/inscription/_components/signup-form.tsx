@@ -24,11 +24,12 @@ const CHAMPS = [
 
 type Champ = (typeof CHAMPS)[number];
 
-/// Règles annoncées AVANT la soumission et associées au champ — WCAG 3.3.2 (AA),
+/// Règles annoncées AVANT la soumission et associées au champ : WCAG 3.3.2 (AA),
 /// exigé mot pour mot par `US-COMPTE-CREER` §Accessibilité. Un message qui
 /// n'apparaît qu'après l'échec fait deviner la règle. Libellé repris de la
 /// maquette **C6**.
-const AIDE_MOT_DE_PASSE = "12 caractères minimum requis.";
+const AIDE_MOT_DE_PASSE =
+  "De 12 à 128 caractères. Évitez les mots de passe courants et votre nom.";
 
 function idErreur(champ: Champ): string {
   return `${champ}-error`;
@@ -46,7 +47,7 @@ function decritPar(
 /// L'astérisque vit HORS du `<label>`, et il est `aria-hidden`.
 ///
 /// Deux raisons. L'obligation est déjà portée par l'attribut `required`, que les
-/// technologies d'assistance annoncent — la répéter en texte la dirait deux fois.
+/// technologies d'assistance annoncent : la répéter en texte la dirait deux fois.
 /// Et un astérisque à l'intérieur du label entrerait dans le nom accessible du
 /// champ, qui deviendrait « Adresse email * ».
 function Obligatoire() {
@@ -66,7 +67,7 @@ export function SignupForm() {
 
   // Cinq refs distinctes et non un dictionnaire de refs : lire `refs[champ]`
   // pendant le rendu déclenche `react-hooks/refs`, et la règle a raison sur le
-  // fond — la résolution appartient à l'effet, pas au rendu.
+  // fond : la résolution appartient à l'effet, pas au rendu.
   const firstnameRef = useRef<HTMLInputElement>(null);
   const lastnameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -106,12 +107,12 @@ export function SignupForm() {
   return (
     // `action={formAction}` et non `onSubmit` : le navigateur poste alors le
     // formulaire même si React n'a pas encore hydraté. Un `<form>` sans attribut
-    // `action` se soumet NATIVEMENT en GET pendant cette fenêtre — tous les
+    // `action` se soumet NATIVEMENT en GET pendant cette fenêtre : tous les
     // champs en query string, mots de passe compris, donc dans l'historique, les
     // journaux nginx et le `Referer`. Leçon T-J0-04.
     <form action={formAction} className="flex flex-col gap-5">
       {/* `role="alert"` : annoncé dès son apparition, sans que l'utilisateur ait
-          à le chercher. Un seul de ces repères sur l'écran — les messages par
+          à le chercher. Un seul de ces repères sur l'écran : les messages par
           champ sont liés par `aria-describedby`, pas dupliqués en alertes. */}
       <p
         role="alert"
@@ -275,7 +276,7 @@ export function SignupForm() {
         {isPending ? "Création…" : "Créer mon compte"}
       </Button>
 
-      {/* Mention RGPD au point de collecte — article 13, PLAN S4 §4.3. Le
+      {/* Mention RGPD au point de collecte : article 13, PLAN S4 §4.3. Le
           rationale complet, dont le remplacement de la case « J'accepte les
           CGV », vit dans le composant. */}
       <GdprNotice finalite="créer et gérer votre compte HomeCycl'Home" />

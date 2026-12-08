@@ -63,27 +63,33 @@ export const SIGNUP_ACKNOWLEDGED_MESSAGE =
 // Le bruit d'ADR-017 vit désormais dans les logs (`src/lib/email/dispatch.ts`),
 // et le recours côté client est le renvoi d'activation.
 
-/// 12 caractères - `US-COMPTE-CREER` §Contexte, aligné sur ADR-005 v2.
-const PASSWORD_MIN_LENGTH = 12;
+/// ADR-018 §4 : de 12 à 128 caractères. Le minimum suit la CNIL (cas n°2,
+/// connexion limitée en tentatives), le maximum évite qu'une entrée géante
+/// coûte cher à hacher.
+export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MAX_LENGTH = 128;
 
-/// bcrypt tronque **silencieusement** au-delà de 72 octets. Sans cette borne,
-/// deux mots de passe distincts de 80 caractères ouvriraient le même compte, et
-/// l'utilisateur croirait avoir choisi le second. Dette relevée par l'agent
-/// testeur en T-J0-04 et explicitement reportée « au schéma d'inscription »
-/// (src/lib/validations/auth.test.ts, « n'impose aucune longueur maximale »).
-const PASSWORD_MAX_BYTES = 72;
+/// Longueur en **points de code** sur la forme NFC, celle qui sera hachée :
+/// NIST compte chaque point de code pour un caractère, quand `.length` compte
+/// « 🚲 » deux fois.
+export function passwordLength(value: string): number {
+  return [...value.normalize("NFC")].length;
+}
+
+/// Messages de la liste noire, rendus par l'action d'inscription : la liste
+/// elle-même vit côté serveur (`src/lib/auth/password-policy.ts`). Un refus dit
+/// pourquoi (ADR-018 §4).
+export const PASSWORD_POLICY_MESSAGES = {
+  common:
+    "Ce mot de passe fait partie des plus courants : choisissez-en un autre",
+  context:
+    "Le mot de passe ne doit contenir ni votre nom, ni votre prénom, ni votre adresse email, ni le nom du service",
+} as const;
 
 const REQUIS = "Ce champ est requis";
 
-/// En **octets** et non en caractères : 24 emoji de 4 octets font 96 octets pour
-/// 24 caractères perçus, et une borne sur `.length` laisserait passer la
-/// troncature.
-function tientDansBcrypt(valeur: string): boolean {
-  return new TextEncoder().encode(valeur).length <= PASSWORD_MAX_BYTES;
-}
-
 /// Largeurs alignées sur les colonnes de `prisma/schema.prisma`. Sans bornes
-/// ici, le refus viendrait de Postgres, donc après le hachage bcrypt et pendant
+/// ici, le refus viendrait de Postgres, donc après le hachage et pendant
 /// l'insertion : un 500 au lieu d'un message de formulaire.
 /// Passe un numéro français en E.164, seule forme que le CHECK de
 /// `users.phone` accepte. `06 12 34 56 78` et `+33 6 12 34 56 78` désignent le
@@ -113,13 +119,13 @@ export const signupSchema = z
       .toLowerCase(),
     password: z
       .string()
-      .min(
-        PASSWORD_MIN_LENGTH,
+      .refine(
+        (valeur) => passwordLength(valeur) >= PASSWORD_MIN_LENGTH,
         `Mot de passe : ${PASSWORD_MIN_LENGTH} caractères minimum`,
       )
       .refine(
-        tientDansBcrypt,
-        `Mot de passe : ${PASSWORD_MAX_BYTES} octets maximum`,
+        (valeur) => passwordLength(valeur) <= PASSWORD_MAX_LENGTH,
+        `Mot de passe : ${PASSWORD_MAX_LENGTH} caractères maximum`,
       ),
     passwordConfirmation: z.string().min(1, REQUIS),
     /// Optionnel, et il le reste : `/inscription` ne le demande pas, seul le
@@ -147,10 +153,17 @@ export const signupSchema = z
   })
   // `path` explicite : sans lui l'erreur flotte au niveau du formulaire, et
   // aucun champ ne peut la porter par `aria-describedby` (WCAG 3.3.1 AA).
-  .refine((data) => data.password === data.passwordConfirmation, {
-    message: "Les mots de passe ne correspondent pas",
-    path: ["passwordConfirmation"],
-  });
+  // Comparées sur leur forme NFC : deux claviers peuvent composer le même
+  // accent autrement, sans différence pour l'utilisateur.
+  .refine(
+    (data) =>
+      data.password.normalize("NFC") ===
+      data.passwordConfirmation.normalize("NFC"),
+    {
+      message: "Les mots de passe ne correspondent pas",
+      path: ["passwordConfirmation"],
+    },
+  );
 
 export type SignupInput = z.infer<typeof signupSchema>;
 
