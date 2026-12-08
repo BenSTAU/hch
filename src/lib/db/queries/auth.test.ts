@@ -472,3 +472,17 @@ describe("replaceLocalPasswordHash", () => {
     await expect(replaceLocalPasswordHash(ENTREE)).resolves.toBe(false);
   });
 });
+
+describe("findUserById", () => {
+  it("lit la date de révocation des sessions avec le compte", async () => {
+    // ADR-018 §8 : la révocation se contrôle à la lecture du compte qui a déjà
+    // lieu à chaque requête, sans aller-retour de plus.
+    userFindUnique.mockResolvedValue(null);
+    const { findUserById } = await import("./auth");
+    await findUserById("user-1");
+    const [args] = userFindUnique.mock.calls[0] as [
+      { select: Record<string, unknown> },
+    ];
+    expect(args.select["sessionsRevokedAt"]).toBe(true);
+  });
+});
