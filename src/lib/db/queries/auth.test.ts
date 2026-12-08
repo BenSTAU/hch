@@ -18,6 +18,7 @@ const tokenCreate = vi.fn();
 const tokenDeleteMany = vi.fn();
 const tokenFindUnique = vi.fn();
 const tokenUpdate = vi.fn();
+const authProviderUpdateMany = vi.fn();
 
 const tx = {
   user: { create: userCreate, update: userUpdate },
@@ -33,6 +34,7 @@ vi.mock("@/lib/db/client", () => ({
   db: {
     user: { findUnique: userFindUnique },
     verificationToken: { findUnique: tokenFindUnique },
+    authProvider: { updateMany: authProviderUpdateMany },
     $transaction: (callback: (client: typeof tx) => unknown) => callback(tx),
   },
 }));
@@ -43,6 +45,7 @@ const {
   createLocalAccount,
   findAccountForSignup,
   findEmailVerificationToken,
+  replaceLocalPasswordHash,
   replacePendingEmailVerificationToken,
 } = await import("./auth");
 
@@ -438,5 +441,34 @@ describe("activateAccountWithToken", () => {
 
     expect(tokenUpdate).toHaveBeenCalledOnce();
     expect(userUpdate).toHaveBeenCalledOnce();
+  });
+});
+
+describe("replaceLocalPasswordHash", () => {
+  const ENTREE = {
+    userId: "user-1",
+    ancienHash: "$2b$10$hashbcryptfictif",
+    nouveauHash: "$argon2id$v=19$m=19456,t=2,p=1$fictif",
+  };
+
+  it("ne remplace que le hash relu au login, sur le provider local", async () => {
+    // Écriture conditionnelle : si le mot de passe a changé entre la
+    // vérification et cette écriture, l'ancien hash ne matche plus et le
+    // nouveau mot de passe n'est pas écrasé par celui qu'on vient de vérifier.
+    authProviderUpdateMany.mockResolvedValue({ count: 1 });
+    await expect(replaceLocalPasswordHash(ENTREE)).resolves.toBe(true);
+    expect(authProviderUpdateMany).toHaveBeenCalledWith({
+      where: {
+        userId: "user-1",
+        provider: "local",
+        passwordHash: "$2b$10$hashbcryptfictif",
+      },
+      data: { passwordHash: "$argon2id$v=19$m=19456,t=2,p=1$fictif" },
+    });
+  });
+
+  it("répond faux quand le hash a changé entre-temps", async () => {
+    authProviderUpdateMany.mockResolvedValue({ count: 0 });
+    await expect(replaceLocalPasswordHash(ENTREE)).resolves.toBe(false);
   });
 });

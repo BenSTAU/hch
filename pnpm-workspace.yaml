@@ -1,6 +1,6 @@
 # pnpm 10 n'exécute aucun script d'installation sans autorisation explicite.
-# Quatre paquets en ont réellement besoin, et les quatre échouent en silence
-# sans cette liste — `pnpm approve-builds` est interactif, donc inutilisable
+# Ces paquets en ont réellement besoin, et tous échouent en silence
+# sans cette liste : `pnpm approve-builds` est interactif, donc inutilisable
 # en CI.
 #   @prisma/client · génère le client au postinstall
 #   prisma         · télécharge les engines du CLI (cf. Dockerfile, stage runner)
@@ -17,7 +17,7 @@ onlyBuiltDependencies:
   #                  `ignoredBuiltDependencies` en T-V3-08 : il n'était tiré
   #                  que par Next, qui s'en passe, mais le strip EXIF des
   #                  photos du tunnel l'appelle directement. Sans script
-  #                  d'installation, pnpm 10 le laisse sans binaire — en
+  #                  d'installation, pnpm 10 le laisse sans binaire : en
   #                  silence, comme il l'a fait pour bcrypt
   - sharp
   # lefthook       · POSE les hooks Git au postinstall, c'est tout ce que fait
@@ -28,11 +28,15 @@ onlyBuiltDependencies:
   #                  apercevrait avant le premier commit mal formaté.
   #                  Constaté à l'installation, audit du 2026-08-12
   - lefthook
+  # argon2         · module natif du hachage des mots de passe (ADR-018).
+  #                  Son script d'installation choisit le binaire prébuilt,
+  #                  musl compris pour l'image Alpine, ou le compile à défaut
+  - argon2
 
 ignoredBuiltDependencies:
   - unrs-resolver
   # msw ne pose au postinstall que `mockServiceWorker.js` dans `public/`, pour
-  # son mode NAVIGATEUR. HCH ne l'utilise que côté Node, dans Vitest — les E2E
+  # son mode NAVIGATEUR. HCH ne l'utilise que côté Node, dans Vitest : les E2E
   # Playwright tapent des URL réelles et n'ont rien à intercepter (T-J0-09).
   # Déclaré ici plutôt que laissé en warning : un script ignoré doit l'être
   # sciemment, sinon on ne distingue plus l'inoffensif du cassant.
