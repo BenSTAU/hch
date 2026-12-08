@@ -117,22 +117,27 @@ async function verifyDecoy(plain: string): Promise<false> {
 /// hachage aux paramètres courants et rend `false`, sans lever : l'appelant
 /// n'a pas à distinguer « mauvais mot de passe » de « pas de mot de passe »,
 /// distinction que l'anti-énumération interdit.
+///
+/// Une panne du calcul lui-même (module natif absent) rend aussi `false`, et
+/// sur TOUS les chemins, leurre compris : sinon le refus d'un email inconnu
+/// lèverait quand celui d'un compte existant ne lèverait pas, et l'écart de
+/// réponse dirait l'existence du compte. La panne se journalise.
 export async function verifyPassword(
   plain: string,
   stored: string | null | undefined,
 ): Promise<boolean> {
-  if (!stored) return verifyDecoy(plain);
-
-  const parsed = parseStoredHash(stored);
-  if (!isWithinBounds(parsed)) {
-    // Un hash illisible ou démesuré en base est un incident d'exploitation.
-    console.error(
-      `[auth] hash de mot de passe refusé sans calcul : format ${parsed.algo} illisible ou hors fourchette`,
-    );
-    return verifyDecoy(plain);
-  }
-
   try {
+    if (!stored) return await verifyDecoy(plain);
+
+    const parsed = parseStoredHash(stored);
+    if (!isWithinBounds(parsed)) {
+      // Un hash illisible ou démesuré en base est un incident d'exploitation.
+      console.error(
+        `[auth] hash de mot de passe refusé sans calcul : format ${parsed.algo} illisible ou hors fourchette`,
+      );
+      return await verifyDecoy(plain);
+    }
+
     if (parsed.algo === "bcrypt") {
       // TELLE QUE SAISIE : un hash bcrypt date d'avant la normalisation, la
       // forme d'origine est la seule qui passe (ADR-018, Conséquences).
@@ -141,7 +146,8 @@ export async function verifyPassword(
     return await withHashSlot(() =>
       argon2Verify(stored, plain.normalize("NFC")),
     );
-  } catch {
+  } catch (error) {
+    console.error("[auth] vérification de mot de passe impossible :", error);
     return false;
   }
 }
