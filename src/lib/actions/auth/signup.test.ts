@@ -184,6 +184,23 @@ describe("signup : email libre", () => {
 });
 
 describe("signup : compte existant jamais activé", () => {
+  it("sort par la même redirection, sans email, quand le quota ne répond pas", async () => {
+    // Constat B2 de l'agent testeur : `consumeRateLimit` tient une
+    // transaction sous verrou, qui peut expirer sous une rafale sur la même
+    // clé. Seule cette issue l'appelle : une erreur qui remonterait ici serait
+    // un oracle (« ce compte attend son activation »). Refus par défaut.
+    const erreur = vi.spyOn(console, "error").mockImplementation(() => {});
+    findAccountForSignup.mockResolvedValue(compte());
+    consumeRateLimit.mockRejectedValue(new Error("P2028 transaction expirée"));
+
+    await expect(signup(FORMULAIRE)).rejects.toThrow("NEXT_REDIRECT");
+    expect(redirect).toHaveBeenCalledWith(CONFIRMATION);
+    expect(replacePendingEmailVerificationToken).not.toHaveBeenCalled();
+    expect(sendActivationEmail).not.toHaveBeenCalled();
+    expect(erreur).toHaveBeenCalled();
+    erreur.mockRestore();
+  });
+
   beforeEach(() => {
     findAccountForSignup.mockResolvedValue(compte());
   });
