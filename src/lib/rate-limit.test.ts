@@ -13,9 +13,25 @@ const findMany = vi.fn();
 const create = vi.fn();
 const deleteMany = vi.fn();
 
-vi.mock("@/lib/db/client", () => ({
-  db: { rateLimit: { findMany, create, deleteMany } },
-}));
+const executeRaw = vi.fn();
+
+// `consumeRateLimit` tourne dans une transaction depuis T-B1-04 : le client de
+// transaction est ici le même objet que le client global. Ce que ce mock ne
+// prouve pas (le verrou attend réellement), `rate-limit.db.test.ts` le prouve
+// contre PostgreSQL.
+vi.mock("@/lib/db/client", () => {
+  const client = {
+    rateLimit: { findMany, create, deleteMany },
+    $executeRaw: (...args: unknown[]) => executeRaw(...args),
+  };
+  return {
+    db: {
+      ...client,
+      $transaction: (callback: (tx: typeof client) => unknown) =>
+        callback(client),
+    },
+  };
+});
 
 const {
   ACTIVATION_RESEND_LIMIT,
@@ -350,6 +366,25 @@ describe("clearRateLimit", () => {
     expect(deleteMany).toHaveBeenCalledWith({
       where: { key: "login:a@b.test" },
     });
+  });
+});
+
+describe("consumeRateLimit - verrou de la clé", () => {
+  it("prend le verrou de la clé avant de lire le compteur", async () => {
+    findMany.mockResolvedValue([]);
+    await consumeRateLimit("activation:a@b.test", 3, 60_000, {
+      now: MAINTENANT,
+    });
+
+    const [gabarit, cle] = executeRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      string,
+    ];
+    expect(gabarit.join("?")).toContain("pg_advisory_xact_lock");
+    expect(cle).toBe("activation:a@b.test");
+    expect(executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      findMany.mock.invocationCallOrder[0]!,
+    );
   });
 });
 

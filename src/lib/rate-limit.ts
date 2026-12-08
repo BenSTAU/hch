@@ -1,5 +1,7 @@
 import "server-only";
 
+import type { Prisma } from "@prisma/client";
+
 import { db } from "@/lib/db/client";
 
 /// Compteur anti-abus, PLAN S4 §11, table `rate_limits`. Deux régimes :
@@ -62,9 +64,15 @@ export function loginRateLimitKey(email: string): string {
 export type RateLimitVerdict =
   { allowed: true } | { allowed: false; retryAfterMs: number };
 
+/// Le client global, ou celui d'une transaction en cours.
+type Client = Prisma.TransactionClient;
+
 /// Purge opportuniste à la lecture, pas de tâche planifiée (PLAN S4 §11.2).
-async function purgerLignesPerimees(now: Date): Promise<void> {
-  await db.rateLimit.deleteMany({
+async function purgerLignesPerimees(
+  now: Date,
+  client: Client = db,
+): Promise<void> {
+  await client.rateLimit.deleteMany({
     where: { attemptedAt: { lt: new Date(now.getTime() - PURGE_MS) } },
   });
 }
@@ -76,14 +84,15 @@ async function purgerLignesPerimees(now: Date): Promise<void> {
 /// lecteur exporté sans appelant serait une invitation à rouvrir le régime que
 /// cet amendement ferme.
 async function peekFenetreGlissante(
+  client: Client,
   key: string,
   limit: number,
   windowMs: number,
   now: Date,
 ): Promise<RateLimitVerdict> {
-  await purgerLignesPerimees(now);
+  await purgerLignesPerimees(now, client);
 
-  const dansLaFenetre = await db.rateLimit.findMany({
+  const dansLaFenetre = await client.rateLimit.findMany({
     where: { key, attemptedAt: { gte: new Date(now.getTime() - windowMs) } },
     orderBy: { attemptedAt: "asc" },
     take: limit,
@@ -201,6 +210,13 @@ export async function clearRateLimit(key: string): Promise<void> {
 /// de photos, et demande de réinitialisation en T-V3-05. La connexion, elle,
 /// compose `peekLoginLockout` et `recordRateLimitAttempt` autour de la
 /// vérification du mot de passe, et suit le régime ferme.
+///
+/// **Sous verrou de transaction, par clé** (T-B1-04). Une transaction seule ne
+/// suffit pas : en READ COMMITTED, deux appels qui comptent puis inscrivent
+/// lisent tous deux un compteur sous le plafond, et inscrivent tous deux.
+/// Mesuré contre PostgreSQL : vingt appels simultanés passaient tous un
+/// plafond de 3 (`rate-limit.db.test.ts`). Le verrou consultatif sérialise les
+/// seuls appels de la MÊME clé, et se libère au commit.
 export async function consumeRateLimit(
   key: string,
   limit: number,
@@ -209,9 +225,13 @@ export async function consumeRateLimit(
 ): Promise<RateLimitVerdict> {
   const now = options.now ?? new Date();
 
-  const verdict = await peekFenetreGlissante(key, limit, windowMs, now);
-  if (!verdict.allowed) return verdict;
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 
-  await recordRateLimitAttempt(key, { now });
-  return { allowed: true };
+    const verdict = await peekFenetreGlissante(tx, key, limit, windowMs, now);
+    if (!verdict.allowed) return verdict;
+
+    await tx.rateLimit.create({ data: { key, attemptedAt: now } });
+    return { allowed: true } as const;
+  });
 }
