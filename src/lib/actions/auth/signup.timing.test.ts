@@ -5,21 +5,23 @@
 // `signup.test.ts` prouve que les trois issues produisent la MÊME redirection.
 // C'est nécessaire et insuffisant : l'anti-énumération de la Constitution §4.2
 // porte sur ce qu'un attaquant peut OBSERVER, et le temps de réponse en fait
-// partie. Le formulaire d'inscription est un oracle par nature — lui seul sait
-// si une adresse est libre — et aucune DoD de T-V3-02 ne le mentionne.
+// partie. Le formulaire d'inscription est un oracle par nature : lui seul sait
+// si une adresse est libre : et aucune DoD de T-V3-02 ne le mentionne.
 //
-// Sans discipline, l'écart est structurel : le chemin « email libre » exécute un
-// bcrypt (~21 ms), le chemin « email déjà pris » n'en exécute aucun. C'est la
-// classe de fuite mesurée sur T-J0-04 à 1 300×-16 000×
+// Sans discipline, l'écart est structurel : le chemin « email libre » exécute
+// un hachage, le chemin « email déjà pris » n'en exécute aucun. C'est la classe
+// de fuite mesurée sur T-J0-04 à 1 300×-16 000×
 // (src/lib/auth/authenticate.timing.test.ts), réintroduite par une autre porte.
 //
-// ⚠️ Ce que ce fichier NE couvre pas : en production, les chemins qui envoient
-// un email paient un aller-retour SMTP que le chemin « déjà activé » ne paie
-// pas. Le transport est mocké ici, donc cet écart-là n'est pas mesuré. Il est
-// réel, il est résiduel, et il est déclaré dans le body de PR — le supprimer
-// demanderait un envoi asynchrone, ce qui contredirait l'échec bruyant
-// qu'exige ADR-017.
+// L'aller-retour SMTP des chemins qui envoient ne pèse pas sur la réponse :
+// l'envoi part après elle, par `after()` (`src/lib/email/dispatch.ts`), ce que
+// le mock ci-dessous reproduit.
+//
+// Mesures entrelacées depuis T-B1-04, seuils inchangés : voir
+// `src/test/interleaved-medians.ts`.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { interleavedMedians } from "@/test/interleaved-medians";
 
 const findAccountForSignup = vi.fn();
 const createLocalAccount = vi.fn();
@@ -60,7 +62,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-// `@/lib/auth/password` n'est PAS mocké : c'est le coût de bcrypt qu'on mesure.
+// `@/lib/auth/password` n'est PAS mocké : c'est le coût du hachage qu'on mesure.
 const { signup } = await import("./signup");
 
 const FORMULAIRE = {
@@ -82,24 +84,25 @@ function compte(overrides: Record<string, unknown> = {}) {
 }
 
 /// `redirect()` lève et next-safe-action relance l'interruption : les trois
-/// issues rejettent toutes. On mesure le temps passé, pas le résultat — mais une
+/// issues rejettent toutes. On mesure le temps passé, pas le résultat : mais une
 /// promesse rejetée non capturée ferait échouer la mesure au lieu de la produire.
 function soumettre() {
   return signup(FORMULAIRE).catch(() => undefined);
 }
 
-/// Médiane plutôt que moyenne : un seul hoquet du ramasse-miettes emporte une
-/// moyenne, pas une médiane. Même helper que `authenticate.timing.test.ts`.
-async function medianDuration(run: () => Promise<unknown>, samples = 5) {
-  const durations: number[] = [];
-  for (let i = 0; i < samples; i += 1) {
-    const start = performance.now();
-    await run();
-    durations.push(performance.now() - start);
-  }
-  durations.sort((a, b) => a - b);
-  return durations[Math.floor(durations.length / 2)]!;
+/// Un chemin d'inscription : pose l'état du compte, puis soumet.
+function issue(compteExistant: unknown) {
+  return () => {
+    findAccountForSignup.mockResolvedValue(compteExistant);
+    return soumettre();
+  };
 }
+
+const EMAIL_LIBRE = issue(null);
+const JAMAIS_ACTIVE = issue(compte());
+const DEJA_ACTIVE = issue(
+  compte({ isActive: true, hasCompletedEmailVerification: true }),
+);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -107,43 +110,30 @@ beforeEach(() => {
   sendActivationEmail.mockResolvedValue(undefined);
 });
 
-describe("signup — indiscernabilité au chronomètre", () => {
-  it("paie bcrypt même quand l'email est déjà pris", async () => {
-    findAccountForSignup.mockResolvedValue(null);
-    const emailLibre = await medianDuration(() => soumettre());
+describe("signup : indiscernabilité au chronomètre", () => {
+  it("paie le hachage même quand l'email est déjà pris", async () => {
+    const [emailLibre, emailPris] = await interleavedMedians([
+      EMAIL_LIBRE,
+      DEJA_ACTIVE,
+    ]);
 
-    // Garde-fou : sans bcrypt réellement exécuté, la comparaison ne veut rien
+    // Garde-fou : sans hachage réellement exécuté, la comparaison ne veut rien
     // dire et l'échec du test ne serait pas interprétable.
     expect(emailLibre).toBeGreaterThan(5);
-
-    findAccountForSignup.mockResolvedValue(
-      compte({ isActive: true, hasCompletedEmailVerification: true }),
-    );
-    const emailPris = await medianDuration(() => soumettre());
-
-    // Seuil large, comme sur `authenticate` : on ne cherche pas l'égalité au
+    // Seuil large, comme sur `authenticate` : on ne cherche pas l'égalité à la
     // nanoseconde, on cherche l'absence de décrochage. Une sortie anticipée
     // avant le hachage produit un rapport de deux à trois ordres de grandeur.
-    expect(emailPris).toBeGreaterThan(emailLibre * 0.5);
+    expect(emailPris).toBeGreaterThan(emailLibre! * 0.5);
   });
 
   it("garde les trois issues dans le même ordre de grandeur", async () => {
-    // Formulation directe de la propriété : l'attaquant n'a pas de référence, il
-    // a trois séries de mesures et cherche laquelle décroche.
-    const issues: Array<[string, unknown]> = [
-      ["email libre", null],
-      ["existant jamais activé", compte()],
-      [
-        "existant déjà activé",
-        compte({ isActive: true, hasCompletedEmailVerification: true }),
-      ],
-    ];
-
-    const mesures: number[] = [];
-    for (const [, valeur] of issues) {
-      findAccountForSignup.mockResolvedValue(valeur);
-      mesures.push(await medianDuration(() => soumettre()));
-    }
+    // Formulation directe de la propriété : l'attaquant n'a pas de référence,
+    // il a trois séries de mesures et cherche laquelle décroche.
+    const mesures = await interleavedMedians([
+      EMAIL_LIBRE,
+      JAMAIS_ACTIVE,
+      DEJA_ACTIVE,
+    ]);
 
     const min = Math.min(...mesures);
     const max = Math.max(...mesures);
@@ -154,14 +144,15 @@ describe("signup — indiscernabilité au chronomètre", () => {
 
   it("hache exactement une fois par soumission", async () => {
     // Deux hachages sur un chemin et un seul sur l'autre rétabliraient l'écart
-    // que le premier test ferme, avec un facteur 2 au lieu de 1 000 — moins
-    // visible, tout aussi exploitable sur un grand nombre de mesures.
-    findAccountForSignup.mockResolvedValue(null);
-    const unSeulHachage = await medianDuration(() => soumettre(), 3);
+    // que le premier test ferme, avec un facteur 2 au lieu de 1 000 : moins
+    // visible, tout aussi exploitable sur un grand nombre de mesures. Le
+    // décompte exact est prouvé sans chronomètre dans `signup.test.ts` ; ce
+    // test-ci garde la propriété telle qu'un attaquant la mesure.
+    const [unSeulHachage, surRenvoi] = await interleavedMedians([
+      EMAIL_LIBRE,
+      JAMAIS_ACTIVE,
+    ]);
 
-    findAccountForSignup.mockResolvedValue(compte());
-    const surRenvoi = await medianDuration(() => soumettre(), 3);
-
-    expect(surRenvoi / unSeulHachage).toBeLessThan(1.8);
+    expect(surRenvoi! / unSeulHachage!).toBeLessThan(1.8);
   });
 });
