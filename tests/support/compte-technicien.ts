@@ -14,7 +14,7 @@ import { expect, type Page } from "@playwright/test";
 /// des fichiers et de ce que `gp-02` a laisse derriere lui.
 ///
 /// Chaque fichier seme donc le sien. T-V2-01 devient independant de `gp-02`,
-/// donc **independant d'une tache sacrifiable** — ce qu'un simple `afterAll` de
+/// donc **independant d'une tache sacrifiable** : ce qu'un simple `afterAll` de
 /// nettoyage n'aurait pas donne. Cadrage du plancher V2, D7.
 ///
 /// `technician_zones` reste vide pour ces comptes. La derivation des creneaux
@@ -33,7 +33,8 @@ export const MOT_DE_PASSE_TECHNICIEN = "un-mot-de-passe-long-v2";
 /// avec le bouton encore sur « Connexion… » et la page toujours sur
 /// `/connexion` : l'action n'avait pas rendu dans les 5 secondes par defaut de
 /// `toHaveURL`. Trois couts s'additionnent, et aucun n'est un defaut applicatif
-/// — la comparaison bcrypt, les allers-retours vers une base jointe par un
+/// - la comparaison bcrypt suivie de son recalcul en Argon2id au premier
+/// passage (ADR-018 §3), les allers-retours vers une base jointe par un
 /// tunnel SSH, et la compilation A LA DEMANDE de la route de destination par le
 /// serveur de developpement, qui ne se paie qu'au premier passage.
 ///
@@ -58,7 +59,7 @@ export type TechnicienSeme = {
 ///
 /// Le compte est cree ACTIF et VERIFIE : ce que le scenario eprouve commence
 /// apres la connexion, et rejouer l'activation par l'ecran n'ajouterait aucune
-/// couverture — `inscription-activation.spec.ts` la couvre deja de bout en bout.
+/// couverture : `inscription-activation.spec.ts` la couvre deja de bout en bout.
 /// Meme choix que `creerClientActive` pour le client.
 export async function creerTechnicien(
   db: PrismaClient,
@@ -80,8 +81,10 @@ export async function creerCompte(
 ): Promise<TechnicienSeme> {
   const email = emailTechnicien(prefixe);
 
-  // Cout 10, comme `src/lib/auth/password.ts` : un cout different produirait un
-  // hash que la connexion refuserait, pour une raison invisible au scenario.
+  // En bcrypt et non en Argon2id, a dessein (plan de T-B1-04) : la connexion
+  // de ce compte exerce la migration des hashs au login a chaque passage de la
+  // barriere. Cost 10, dans la fourchette que `src/lib/auth/password.ts`
+  // accepte (4 a 14).
   const passwordHash = await bcrypt.hash(MOT_DE_PASSE_TECHNICIEN, 10);
 
   const technicien = await db.user.create({
@@ -134,9 +137,9 @@ export async function supprimerCompteSeme(
 
 /// Connecte un technicien seme et attend sa tournee.
 ///
-/// Atteindre cette URL prouve trois choses d'un coup : le hash bcrypt a ete
-/// compare, la session a ete signee, et `afterLoginPath` route bien le
-/// `ROLE_TECH` vers `/interventions/du-jour` — la destination que
+/// Atteindre cette URL prouve trois choses d'un coup : le hash a ete
+/// verifie (puis recalcule s'il etait encore en bcrypt), la session a ete signee, et `afterLoginPath` route bien le
+/// `ROLE_TECH` vers `/interventions/du-jour` : la destination que
 /// [[module-1-utilisateurs]] §250 nomme, et que T-V3-03 avait laissee
 /// provisoire sur l'accueil.
 export async function seConnecterTechnicien(
@@ -152,7 +155,7 @@ export async function seConnecterTechnicien(
     .fill(MOT_DE_PASSE_TECHNICIEN);
   await page.getByRole("button", { name: "Se connecter" }).click();
 
-  // Atteindre cette URL prouve d'un coup que le hash bcrypt a ete compare, que
+  // Atteindre cette URL prouve d'un coup que le hash a ete verifie, que
   // la session a ete signee, et qu'`afterLoginPath` route bien le `ROLE_TECH`.
   await expect(page).toHaveURL(/\/interventions\/du-jour$/, {
     timeout: DELAI_CONNEXION_MS,

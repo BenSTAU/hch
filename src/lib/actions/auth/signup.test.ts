@@ -94,7 +94,7 @@ function compte(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  hashPassword.mockResolvedValue("$2b$10$hashbcryptfictif");
+  hashPassword.mockResolvedValue("$argon2id$hashfictif");
   findAccountForSignup.mockResolvedValue(null);
   createLocalAccount.mockResolvedValue({ userId: "user-1" });
   sendActivationEmail.mockResolvedValue(undefined);
@@ -125,7 +125,7 @@ describe("signup : un hachage par soumission, sur chaque issue", () => {
 });
 
 describe("signup : email libre", () => {
-  it("crée le compte avec le hash bcrypt du mot de passe soumis", async () => {
+  it("crée le compte avec le hash du mot de passe soumis", async () => {
     await soumettre(FORMULAIRE);
 
     expect(hashPassword).toHaveBeenCalledWith("un-mot-de-passe-long");
@@ -134,7 +134,7 @@ describe("signup : email libre", () => {
         email: "camille@example.test",
         firstname: "Camille",
         lastname: "Durand",
-        passwordHash: "$2b$10$hashbcryptfictif",
+        passwordHash: "$argon2id$hashfictif",
       }),
     );
   });

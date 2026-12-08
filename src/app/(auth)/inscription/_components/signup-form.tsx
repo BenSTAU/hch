@@ -26,8 +26,8 @@ type Champ = (typeof CHAMPS)[number];
 
 /// Règles annoncées AVANT la soumission et associées au champ : WCAG 3.3.2 (AA),
 /// exigé mot pour mot par `US-COMPTE-CREER` §Accessibilité. Un message qui
-/// n'apparaît qu'après l'échec fait deviner la règle. Libellé repris de la
-/// maquette **C6**.
+/// n'apparaît qu'après l'échec fait deviner la règle. Libellé écrit au plan de
+/// T-B1-04 (ADR-018 §4), absent de la maquette C6 et de la SPEC.
 const AIDE_MOT_DE_PASSE =
   "De 12 à 128 caractères. Évitez les mots de passe courants et votre nom.";
 
