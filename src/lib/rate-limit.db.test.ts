@@ -1,0 +1,135 @@
+// `consumeRateLimit` contre un vrai PostgreSQL (T-B1-04, DoD 8). Le SQL de la
+// fenêtre glissante, la purge et l'insertion n'avaient jamais tourné que contre
+// un Prisma mocké, et la course entre lecture et écriture ne se prouve que
+// sur une base réelle.
+//
+// `pnpm test:db` : base de dev par le tunnel en local, base jetable du job
+// `e2e` en CI. Les clés portent un préfixe unique et sont effacées à la fin.
+import { randomUUID } from "node:crypto";
+
+import { PrismaClient } from "@prisma/client";
+import { afterAll, describe, expect, it } from "vitest";
+
+import { db } from "@/lib/db/client";
+
+import { consumeRateLimit } from "./rate-limit";
+
+if (!process.env["DATABASE_URL"]) {
+  // Un test de base sauté en silence vaut moins que pas de test.
+  throw new Error("DATABASE_URL absente : `pnpm test:db` exige une base.");
+}
+
+const PREFIXE = `test-db:${randomUUID()}`;
+const UNE_HEURE = 60 * 60 * 1000;
+
+function cle(nom: string): string {
+  return `${PREFIXE}:${nom}`;
+}
+
+async function lignes(key: string): Promise<number> {
+  return db.rateLimit.count({ where: { key } });
+}
+
+afterAll(async () => {
+  await db.rateLimit.deleteMany({ where: { key: { startsWith: PREFIXE } } });
+  await db.$disconnect();
+});
+
+describe("consumeRateLimit contre PostgreSQL", () => {
+  it("autorise jusqu'au plafond, inscrit une ligne par tentative autorisée, refuse ensuite", async () => {
+    const key = cle("sequentiel");
+    const verdicts = [];
+    for (let i = 0; i < 4; i += 1) {
+      verdicts.push(await consumeRateLimit(key, 3, UNE_HEURE));
+    }
+
+    expect(verdicts.map((v) => v.allowed)).toEqual([true, true, true, false]);
+    const refus = verdicts[3];
+    if (refus?.allowed !== false) throw new Error("quatrième non refusée");
+    // Le délai part de la plus ancienne tentative : presque une heure.
+    expect(refus.retryAfterMs).toBeGreaterThan(UNE_HEURE - 60_000);
+    expect(refus.retryAfterMs).toBeLessThanOrEqual(UNE_HEURE);
+    // Rien n'est inscrit sur un refus.
+    expect(await lignes(key)).toBe(3);
+  });
+
+  it("ne compte pas une tentative sortie de la fenêtre, et purge au-delà de 24 h", async () => {
+    const key = cle("fenetre");
+    const maintenant = new Date();
+    await db.rateLimit.createMany({
+      data: [
+        // Hors fenêtre d'une heure, mais dans les 24 h : conservée, ignorée.
+        { key, attemptedAt: new Date(maintenant.getTime() - 2 * UNE_HEURE) },
+        { key, attemptedAt: new Date(maintenant.getTime() - 2 * UNE_HEURE) },
+        // Au-delà de 24 h : purgée à la lecture.
+        { key, attemptedAt: new Date(maintenant.getTime() - 25 * UNE_HEURE) },
+      ],
+    });
+
+    const verdict = await consumeRateLimit(key, 2, UNE_HEURE, {
+      now: maintenant,
+    });
+
+    expect(verdict.allowed).toBe(true);
+    expect(await lignes(key)).toBe(3);
+    expect(
+      await db.rateLimit.count({
+        where: {
+          key,
+          attemptedAt: { lt: new Date(maintenant.getTime() - 24 * UNE_HEURE) },
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it("tient le plafond sous vingt appels simultanés sur la même clé", async () => {
+    // La course du point ouvert : sans verrou, plusieurs appels lisent tous
+    // un compteur sous le plafond, puis inscrivent tous leur tentative.
+    const key = cle("rafale");
+    const verdicts = await Promise.all(
+      Array.from({ length: 20 }, () => consumeRateLimit(key, 3, UNE_HEURE)),
+    );
+
+    expect(verdicts.filter((v) => v.allowed)).toHaveLength(3);
+    expect(await lignes(key)).toBe(3);
+  });
+
+  it("attend qu'une autre transaction relâche la clé avant de compter", async () => {
+    // Preuve du mécanisme, pas seulement de l'effet : une autre connexion tient
+    // le verrou consultatif de la clé, l'appel doit attendre son commit.
+    const key = cle("verrou");
+    const autre = new PrismaClient();
+    let relacher: () => void = () => {};
+    const tenu = new Promise<void>((resolve) => {
+      relacher = resolve;
+    });
+    let verrouPose: () => void = () => {};
+    const pose = new Promise<void>((resolve) => {
+      verrouPose = resolve;
+    });
+
+    const transactionTierce = autre.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        verrouPose();
+        await tenu;
+      },
+      { timeout: 20_000 },
+    );
+
+    await pose;
+    let termine = false;
+    const appel = consumeRateLimit(key, 3, UNE_HEURE).then((v) => {
+      termine = true;
+      return v;
+    });
+
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(termine).toBe(false);
+
+    relacher();
+    await transactionTierce;
+    await expect(appel).resolves.toEqual({ allowed: true });
+    await autre.$disconnect();
+  }, 30_000);
+});
