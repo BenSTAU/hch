@@ -99,11 +99,21 @@ export const signup = actionClient
       // donc elle passe par le quota. Le cas complémentaire couvre le compte
       // activé ET le compte désactivé par un administrateur, qu'`is_active` ne
       // distingue pas : aucun email, un lien y rouvrirait un compte fermé.
+      //
+      // Une panne du quota (transaction expirée sous une rafale sur cette
+      // clé) vaut refus : remontée, elle donnerait à cette seule issue une
+      // réponse que les deux autres n'ont pas.
       const verdict = await consumeRateLimit(
         activationRateLimitKey(email),
         ACTIVATION_RESEND_LIMIT,
         ACTIVATION_RESEND_WINDOW_MS,
-      );
+      ).catch((error: unknown) => {
+        console.error(
+          `[signup] quota de renvoi illisible pour ${email} :`,
+          error,
+        );
+        return { allowed: false } as const;
+      });
 
       if (verdict.allowed) {
         const { token, tokenHash } = generateVerificationToken();

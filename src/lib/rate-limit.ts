@@ -64,15 +64,12 @@ export function loginRateLimitKey(email: string): string {
 export type RateLimitVerdict =
   { allowed: true } | { allowed: false; retryAfterMs: number };
 
-/// Le client global, ou celui d'une transaction en cours.
+/// Le client d'une transaction en cours.
 type Client = Prisma.TransactionClient;
 
 /// Purge opportuniste à la lecture, pas de tâche planifiée (PLAN S4 §11.2).
-async function purgerLignesPerimees(
-  now: Date,
-  client: Client = db,
-): Promise<void> {
-  await client.rateLimit.deleteMany({
+async function purgerLignesPerimees(now: Date): Promise<void> {
+  await db.rateLimit.deleteMany({
     where: { attemptedAt: { lt: new Date(now.getTime() - PURGE_MS) } },
   });
 }
@@ -90,8 +87,6 @@ async function peekFenetreGlissante(
   windowMs: number,
   now: Date,
 ): Promise<RateLimitVerdict> {
-  await purgerLignesPerimees(now, client);
-
   const dansLaFenetre = await client.rateLimit.findMany({
     where: { key, attemptedAt: { gte: new Date(now.getTime() - windowMs) } },
     orderBy: { attemptedAt: "asc" },
@@ -224,6 +219,11 @@ export async function consumeRateLimit(
   options: { now?: Date } = {},
 ): Promise<RateLimitVerdict> {
   const now = options.now ?? new Date();
+
+  // Purge HORS de la transaction : elle supprime des lignes de toutes les
+  // clés, et ses verrous de ligne, tenus jusqu'au commit, feraient attendre
+  // des appels sur d'autres clés que celle du verrou consultatif.
+  await purgerLignesPerimees(now);
 
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
