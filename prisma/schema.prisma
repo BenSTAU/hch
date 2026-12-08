@@ -130,7 +130,8 @@ model AuthProvider {
   /// Identifiant côté fournisseur (`sub` Google). NULL pour `local`, qui
   /// n'en a pas - cf. note de divergence dans le body de PR.
   providerUid  String?   @map("provider_uid") @db.VarChar(255)
-  /// Hash bcrypt, cost ≥ 10, si provider = 'local'. NULL en OAuth pur.
+  /// Hash Argon2id au format PHC si provider = 'local' (ADR-018) ; les hashs
+  /// bcrypt hérités sont recalculés à la connexion réussie. NULL en OAuth pur.
   passwordHash String?   @map("password_hash") @db.VarChar(255)
   accessToken  String?   @map("access_token")
   refreshToken String?   @map("refresh_token")

@@ -42,9 +42,9 @@ export const signup = actionClient
     const retour = safeNextPath(parsedInput.next) ?? undefined;
 
     // AVANT toute lecture en base, et sur TOUS les chemins. Le hachage coûte
-    // ~21 ms ; un chemin qui l'éviterait répondrait en 0,03 ms et l'existence
-    // du compte se lirait au chronomètre. Même leurre que
-    // `src/lib/auth/authenticate.ts`.
+    // des dizaines de millisecondes ; un chemin qui l'éviterait répondrait en
+    // 0,03 ms et l'existence du compte se lirait au chronomètre. Même principe
+    // que le leurre de `src/lib/auth/password.ts`.
     const passwordHash = await hashPassword(password);
 
     const compte = await findAccountForSignup(email);
@@ -139,7 +139,7 @@ const CHAMPS: readonly ChampInscription[] = [
 export type SignupFormState = {
   error?: string;
   fieldErrors?: Partial<Record<ChampInscription, string>>;
-  /// Réaffichés après un refus — mais **jamais** les mots de passe : les
+  /// Réaffichés après un refus, mais **jamais** les mots de passe : les
   /// remettre dans la réponse les mettrait dans le cache du navigateur.
   values?: { firstname: string; lastname: string; email: string };
 };
