@@ -91,7 +91,7 @@ beforeEach(() => {
   sendInvitationEmail.mockResolvedValue(undefined);
 });
 
-describe("activateAccount — cas nominal", () => {
+describe("activateAccount - cas nominal", () => {
   it("cherche le jeton par son HASH", async () => {
     findEmailVerificationToken.mockResolvedValue(jetonEnBase());
 
@@ -162,7 +162,7 @@ describe("activateAccount — cas nominal", () => {
   });
 });
 
-describe("activateAccount — refus", () => {
+describe("activateAccount - refus", () => {
   it("dit « invalide » pour un jeton inconnu", async () => {
     const result = await activer({ token: JETON });
 
@@ -235,7 +235,7 @@ describe("activateAccount — refus", () => {
   });
 });
 
-describe("activateAccount — rejeu concurrent", () => {
+describe("activateAccount - rejeu concurrent", () => {
   // L'anti-rejeu tient en base, `activateAccountWithToken` conditionnant son
   // update à `usedAt: null`. Ce qui se joue ici est ce que le PERDANT voit :
   // la SPEC ne distingue pas un jeton consommé il y a une heure de celui
@@ -258,7 +258,7 @@ describe("activateAccount — rejeu concurrent", () => {
   });
 });
 
-describe("resendActivation — anti-abus", () => {
+describe("resendActivation - anti-abus", () => {
   it("décompte le quota AVANT toute lecture de compte", async () => {
     // PLAN S4 §11.2 : « le compteur doit exister pour toute chaîne tentée ».
     // Décompter après la lecture laisserait un attaquant marteler l'action avec
@@ -327,7 +327,7 @@ describe("resendActivation — anti-abus", () => {
   });
 
   it("n'envoie rien à un compte désactivé par un administrateur", async () => {
-    // Le lien réactiverait un compte que l'administrateur a fermé — cf. la
+    // Le lien réactiverait un compte que l'administrateur a fermé - cf. la
     // consolidation `is_activated` → `is_active` du dictionnaire v2.
     findAccountForSignup.mockResolvedValue({
       id: "user-1",
@@ -344,7 +344,7 @@ describe("resendActivation — anti-abus", () => {
   });
 });
 
-describe("resendActivation — réponse indiscernable", () => {
+describe("resendActivation - réponse indiscernable", () => {
   it("répond la même chose sur un email inconnu et sur un renvoi réel", async () => {
     const surInconnu = await resendActivation({
       email: "inconnu@example.test",

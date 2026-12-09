@@ -93,6 +93,7 @@ describe("sendInvitationEmail", () => {
 
   it("n'écrit ni tiret cadratin ni demi-cadratin", async () => {
     const email = await envoyer();
+    // Échappés : le dépôt ne porte aucun tiret cadratin, même dans un test.
     expect(`${email.subject}${email.text}${email.html}`).not.toMatch(/[–—]/);
   });
 });

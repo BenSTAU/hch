@@ -51,7 +51,7 @@ function apresActivation(next: string | undefined): string {
 }
 
 /// Union discriminée des trois refus nommés par la SPEC. `invalid` reste
-/// générique — pas d'énumération des jetons valides.
+/// générique - pas d'énumération des jetons valides.
 export type ActivationOutcome = "expired" | "already_used" | "invalid";
 
 export const activateAccount = actionClient
@@ -112,7 +112,7 @@ export const resendActivation = actionClient
     const compte = await findAccountForSignup(email);
 
     // Un jeton d'activation déjà consommé couvre deux états que `is_active` ne
-    // distingue pas — compte activé, et compte désactivé par un administrateur.
+    // distingue pas - compte activé, et compte désactivé par un administrateur.
     // Aucun envoi dans les deux cas.
     const eligible =
       verdict.allowed &&
