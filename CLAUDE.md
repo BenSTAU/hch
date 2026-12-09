@@ -446,11 +446,12 @@ dans les 12 pages d'axe de [[conventions-react-next]].
   paquet qui a besoin d'un script d'installation. pnpm 10 n'en exécute aucun
   sans autorisation, et **échoue en silence** : `bcrypt` se retrouve sans
   binaire, `tsx` ne démarre pas. `pnpm approve-builds` est interactif, donc
-  inutilisable en CI — la liste est la seule voie. Aujourd'hui **six** :
+  inutilisable en CI : la liste est la seule voie. Aujourd'hui **sept** :
   `@prisma/client`, `prisma`, `bcrypt`, `esbuild`, plus `sharp` (strip EXIF des
-  photos, appelé directement depuis T-V3-08 et non plus seulement tiré par Next)
-  et `lefthook` (pose les hooks Git au postinstall : sans lui, `lefthook.yml`
-  existe et rien ne le déclenche, la garde est décorative).
+  photos, appelé directement depuis T-V3-08 et non plus seulement tiré par Next),
+  `lefthook` (pose les hooks Git au postinstall : sans lui, `lefthook.yml`
+  existe et rien ne le déclenche, la garde est décorative) et `argon2` (hachage
+  des mots de passe, ADR-018, depuis T-B1-04).
 - **MUST** lancer `pnpm exec prisma generate` **après tout clone neuf**. La
   liste ci-dessus ne suffit pas : constaté le 2026-08-06 sur un poste vierge,
   `pnpm install` affiche `Ignored build scripts: @prisma/engines` et le client
@@ -539,9 +540,12 @@ Arborescence de référence : [[adr-006-archi-applicative-hch|ADR-006 v2]]
   **avant** cette date est refusé à la lecture du compte, qui a déjà lieu à
   chaque requête (ADR-018 §8). Renseignée à la réinitialisation et au changement
   du mot de passe.
-- **État du code au `cb08a35`** : encore `bcrypt` 6.0.0 cost 10
-  (`src/lib/auth/password.ts:3-11`), bornes 12 caractères et 72 octets
-  (`src/lib/validations/auth.ts:67-75`). La bascule est la tâche **T-B1-04**.
+- **État du code depuis T-B1-04** : Argon2id en place
+  (`src/lib/auth/password.ts`, paramètres dans `src/lib/auth/argon2-params.ts`,
+  que le seed importe aussi), `bcrypt` gardé pour vérifier les hashs hérités
+  jusqu'à leur recalcul, `users.sessions_revoked_at` contrôlé dans
+  `src/lib/auth/dal.ts` à la seconde près (`iat` du jeton en secondes
+  entières). Aucun écrivain de la colonne avant T-V3-05.
 - **MUST** session JWT signée `jose` (`src/lib/auth/session.ts`), cookie
   `httpOnly: true`, `secure: true`, `sameSite: 'lax'`, `path: '/'`, 7 jours.
 - **MUST** `src/proxy.ts` en **redirect optimiste seulement**, sur présence du
@@ -840,11 +844,16 @@ Détail applicatif complet : [[s3-infra-ci-cd|PLAN S3]].
   savent pas les dérouler.
 - **MUST** tests co-localisés : `*.test.ts` à côté du module. E2E Playwright
   dans `tests/`.
-- **MUST** un seul `<module>.test.ts` par module. Deux suffixes seulement sont
+- **MUST** un seul `<module>.test.ts` par module. Trois suffixes seulement sont
   autorisés à ouvrir un fichier de plus, et ils décrivent une **intention de
-  test**, pas un découpage de confort :
-  - `<module>.adversarial.test.ts` — tentatives d'attaque et cas hostiles ;
-  - `<module>.timing.test.ts` — mesures de temps constant.
+  test** ou un **environnement d'exécution**, pas un découpage de confort :
+  - `<module>.adversarial.test.ts` : tentatives d'attaque et cas hostiles ;
+  - `<module>.timing.test.ts` : mesures de temps constant ;
+  - `<module>.db.test.ts` : contre un **vrai PostgreSQL**, pour ce qu'un Prisma
+    mocké ne prouve pas (le SQL réel, la concurrence). Exclus de `pnpm test`,
+    lancés par `pnpm test:db` (`vitest.db.config.mts`) : en local par le
+    tunnel, en CI dans le job `e2e` sur la base jetable. C'est l'étage
+    « intégration lourds » d'ADR-014, ouvert en T-B1-04.
   Tout autre suffixe (`.cache`, `.revocation`, `.next`…) est un `describe`
   imbriqué dans le fichier du module, pas un fichier.
 - **MUST NOT** `vi.mock(fetch)` — MSW à la place.
@@ -1017,6 +1026,7 @@ pnpm lint             # ESLint
 pnpm format           # Prettier + tri des classes Tailwind
 pnpm typecheck        # tsc --noEmit
 pnpm test             # Vitest
+pnpm test:db          # Vitest contre une vraie base (*.db.test.ts, tunnel requis)
 pnpm test:e2e         # Playwright
 pnpm prisma migrate dev      # migration locale
 pnpm prisma migrate deploy   # migration CI / production

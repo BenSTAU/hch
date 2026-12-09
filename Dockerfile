@@ -1,11 +1,11 @@
-# Image de production HomeCycl'Home — multi-stage deps → builder → runner.
+# Image de production HomeCycl'Home : multi-stage deps → builder → runner.
 # L'image finale ne contient ni pnpm ni sources TypeScript : uniquement la
 # sortie standalone de Next (cf. next.config.ts, `output: "standalone"`).
 #
 # Node 24 sur toute la chaîne : `engines` du package.json, cette image, et
 # `actions/setup-node` du pipeline.
 
-# Stage 1 — deps : node_modules à partir du lockfile gelé.
+# Stage 1 : deps : node_modules à partir du lockfile gelé.
 # Couche de cache réutilisée tant que les trois fichiers copiés ne bougent
 # pas. `pnpm-workspace.yaml` fait partie du contrat : il porte
 # `ignoredBuiltDependencies`, que pnpm 10 relit à chaque install.
@@ -15,7 +15,7 @@ RUN corepack enable pnpm
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
-# Stage 2 — builder : compile Next en mode standalone.
+# Stage 2 : builder : compile Next en mode standalone.
 # `.dockerignore` est ce qui rend le `COPY . .` sûr : sans lui il écraserait
 # les node_modules Alpine du stage `deps` par ceux de l'hôte Windows, et
 # donnerait à `next build` le `.env.local` du poste au lieu de la
@@ -28,7 +28,7 @@ COPY . .
 # Le client Prisma est généré avant le build : Next trace ses fichiers pendant
 # la compilation, et il ne peut tracer que ce qui existe déjà.
 # `prisma.config.ts` est lu ici et ne réclame pas de
-# DATABASE_URL — c'est délibéré, le stage builder n'en a pas.
+# DATABASE_URL : c'est délibéré, le stage builder n'en a pas.
 RUN pnpm prisma generate
 RUN pnpm build
 
@@ -36,14 +36,15 @@ RUN pnpm build
 # l'image : ni tsx ni dotenv ne sont des dépendances de l'application, donc le
 # File Tracing ne les embarque pas. D'où la transpilation en CommonJS ici.
 #
-# `--bundle` absorbe dotenv ; `--external` laisse dehors les deux paquets que
-# la sortie standalone fournit déjà, @prisma/client et bcrypt.
+# `--bundle` absorbe dotenv et les paramètres Argon2id ; `--external` laisse
+# dehors les paquets que la sortie standalone fournit déjà : @prisma/client,
+# et argon2, module natif que Next ne bundle pas (serverExternalPackages).
 RUN pnpm exec esbuild prisma/seed.ts \
       --bundle --platform=node --target=node24 --format=cjs \
-      --external:@prisma/client --external:bcrypt \
+      --external:@prisma/client --external:argon2 \
       --outfile=prisma/seed.js
 
-# Stage 3 — runner : image finale, utilisateur non-root, port 3000.
+# Stage 3 : runner : image finale, utilisateur non-root, port 3000.
 FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
@@ -54,7 +55,7 @@ ENV NODE_ENV=production
 # peut plus écrire, et un CLI qui tente de les tirer à l'exécution échoue.
 # Piège payé sur Argo (fix T-T11-03).
 #
-# Version figée sur celle du package.json — un CLI en avance sur le client
+# Version figée sur celle du package.json : un CLI en avance sur le client
 # produit des migrations que le runtime ne sait pas lire.
 RUN npm install -g prisma@6.19.2
 
@@ -67,12 +68,12 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 # `prisma/` porte le schema et les migrations que lit `migrate deploy` au
 # déploiement, ainsi que le `seed.js` transpilé au stage builder. Pas de
 # `COPY node_modules/.prisma` : ce chemin n'existe pas
-# sous pnpm — le client est embarqué par le File Tracing de Next, qui le
+# sous pnpm : le client est embarqué par le File Tracing de Next, qui le
 # trace seul depuis le retrait d'`outputFileTracingIncludes` (cf. next.config.ts).
 #
 # `prisma.config.ts` reste à la racine et n'est PAS copié : il importe dotenv,
 # absent de l'installation globale du CLI. Sans lui le CLI reprend ses
-# défauts — `prisma/schema.prisma` et DATABASE_URL depuis l'environnement du
+# défauts : `prisma/schema.prisma` et DATABASE_URL depuis l'environnement du
 # conteneur, exactement ce que fournit `env_file` en production.
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 

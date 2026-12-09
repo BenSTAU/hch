@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
@@ -28,6 +28,9 @@ export default defineConfig({
     // Tests co-localisés à côté du module. `tests/` est réservé aux golden
     // paths Playwright, montés en T-J0-09 ; Vitest ne doit pas les ramasser.
     include: ["src/**/*.test.{ts,tsx}"],
+    // L'étage « vraie base » (`*.db.test.ts`) a sa propre configuration et
+    // sa commande, `pnpm test:db` : ici, sans base, il serait rouge partout.
+    exclude: [...configDefaults.exclude, "src/**/*.db.test.ts"],
     // `pnpm test:coverage`. Cibles indicatives d'ADR-014 : ~70 % des lignes,
     // ~60 % des branches, sans seuil bloquant (cf. ADR-014 §Stack). Périmètre
     // identique à la mesure du 2026-08-16, pour que les chiffres se comparent.

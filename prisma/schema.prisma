@@ -57,16 +57,16 @@ datasource db {
 model User {
   /// UUID v4 et non SERIAL : les identifiants apparaissent dans des URL
   /// publiques, un incrément se laisse énumérer (Constitution §4.2).
-  id              String    @id @default(uuid(4)) @db.Uuid
+  id                String    @id @default(uuid(4)) @db.Uuid
   /// Stockée sous forme canonique - minuscules, sans espaces de bordure -
   /// imposée par le CHECK `users_email_normalized`
   /// (`add_users_email_normalized_check`, T-V3-03). L'index unique est
   /// ORDINAIRE : Postgres y compare octet par octet, et sans la contrainte
   /// « Camille@… » et « camille@… » seraient deux comptes pour une seule
   /// personne, dont un seul se connecterait jamais.
-  email           String    @unique @db.VarChar(180)
-  firstname       String    @db.VarChar(100)
-  lastname        String    @db.VarChar(100)
+  email             String    @unique @db.VarChar(180)
+  firstname         String    @db.VarChar(100)
+  lastname          String    @db.VarChar(100)
   /// Format E.164 strict, imposé par un CHECK SQL posé en migration 001.
   ///
   /// NULLable depuis la migration 004, et c'est une dette de la 001 : le
@@ -75,12 +75,12 @@ model User {
   /// fait une décision - `phone=NULL` à la pseudonymisation. Un NOT NULL rend
   /// T-V3-12 inapplicable. Le CHECK E.164 n'est pas concerné : il passe sur
   /// NULL.
-  phone           String?   @db.VarChar(20)
+  phone             String?   @db.VarChar(20)
   /// Tableau Postgres natif : ROLE_CLIENT | ROLE_TECH | ROLE_ADMIN.
-  roles           String[]  @db.VarChar(20)
+  roles             String[]  @db.VarChar(20)
   /// Soft-delete administrateur, réversible. À ne pas confondre avec
   /// deletedAt : deux régimes de fin de vie distincts (PLAN S2 §4).
-  isActive        Boolean   @default(true) @map("is_active")
+  isActive          Boolean   @default(true) @map("is_active")
   /// Horodate la vérification de l'email. NULL = jamais activé.
   ///
   /// ⚠️ Réintroduit ce que le dictionnaire v2.1 avait consolidé : il a supprimé
@@ -96,10 +96,15 @@ model User {
   ///
   /// Arbitré par Benjamin le 2026-08-08. **Writeback dû** : dictionnaire
   /// §users et PLAN S2 §4.
-  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamp(6)
+  emailVerifiedAt   DateTime? @map("email_verified_at") @db.Timestamp(6)
   /// Horodate le droit à l'oubli - pseudonymisation in-place, irréversible.
-  deletedAt       DateTime? @map("deleted_at") @db.Timestamp(6)
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamp(6)
+  /// ADR-018 §8 : toute session émise avant cet instant est refusée à la
+  /// lecture du compte (`src/lib/auth/dal.ts`). Renseignée à la
+  /// réinitialisation du mot de passe (T-V3-05). TIMESTAMPTZ, comme le
+  /// dictionnaire v2.7 : on la compare à l'`iat` du jeton, un instant UTC.
+  sessionsRevokedAt DateTime? @map("sessions_revoked_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
 
   authProviders         AuthProvider[]
   verificationTokens    VerificationToken[]
@@ -130,7 +135,8 @@ model AuthProvider {
   /// Identifiant côté fournisseur (`sub` Google). NULL pour `local`, qui
   /// n'en a pas - cf. note de divergence dans le body de PR.
   providerUid  String?   @map("provider_uid") @db.VarChar(255)
-  /// Hash bcrypt, cost ≥ 10, si provider = 'local'. NULL en OAuth pur.
+  /// Hash Argon2id au format PHC si provider = 'local' (ADR-018) ; les hashs
+  /// bcrypt hérités sont recalculés à la connexion réussie. NULL en OAuth pur.
   passwordHash String?   @map("password_hash") @db.VarChar(255)
   accessToken  String?   @map("access_token")
   refreshToken String?   @map("refresh_token")
@@ -279,9 +285,9 @@ model Zone {
 /// Vestige assumé - sa migration est mergée, la relâcher coûterait une
 /// migration pour un gain nul.
 model Address {
-  id       Int                                   @id @default(autoincrement())
-  street   String                                @db.VarChar(255)
-  cityId   Int                                   @map("city_id")
+  id       Int                                    @id @default(autoincrement())
+  street   String                                 @db.VarChar(255)
+  cityId   Int                                    @map("city_id")
   /// Point GPS WGS84 obtenu par géocodage tiers - jamais une saisie libre non
   /// contrôlée (Constitution §2.2). Colonne `Unsupported`, cf. Zone.area.
   ///
@@ -293,13 +299,13 @@ model Address {
   /// effacerait la moins sensible, alors que S4 §4.5 impose le strip EXIF au
   /// motif exact que le domicile ne doit pas voyager.
   location Unsupported("geography(Point, 4326)")?
-  userId   String?                               @map("user_id") @db.Uuid
+  userId   String?                                @map("user_id") @db.Uuid
   /// Libellé mémo choisi par le client - « Domicile », « Bureau ».
-  label    String?                               @db.VarChar(100)
+  label    String?                                @db.VarChar(100)
   /// Soft-delete : une adresse retirée du sélecteur reste référencée par les
   /// interventions passées. Pas de `deletedAt` ici, aucune temporalité RGPD
   /// n'y est attachée (PLAN S2 §4).
-  isActive Boolean                               @default(true) @map("is_active")
+  isActive Boolean                                @default(true) @map("is_active")
 
   city          City           @relation(fields: [cityId], references: [id])
   user          User?          @relation(fields: [userId], references: [id])

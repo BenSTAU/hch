@@ -2,7 +2,7 @@
 //
 // Environnement Node et non jsdom : `jose` signe via WebCrypto et vérifie
 // `payload instanceof Uint8Array`. Le `TextEncoder` de jsdom produit un
-// Uint8Array d'un autre realm, dont l'`instanceof` échoue — la signature
+// Uint8Array d'un autre realm, dont l'`instanceof` échoue : la signature
 // devient impossible alors que le code est correct. Le runtime réel de ce
 // module est Node, l'environnement du test doit le refléter.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,7 +47,21 @@ describe("createSession", () => {
     await expect(readSessionToken()).resolves.toEqual({
       sub: "user-1",
       roles: ["ROLE_ADMIN", "ROLE_TECH"],
+      iat: expect.any(Number),
     });
+  });
+
+  it("rend la date d'émission en secondes entières, celle que compare la révocation", async () => {
+    const avant = Math.floor(Date.now() / 1000);
+    await createSession("user-1", ["ROLE_CLIENT"]);
+    const token = store.set.mock.calls[0]![1] as string;
+
+    store.get.mockReturnValue({ value: token });
+    const session = await readSessionToken();
+
+    expect(Number.isInteger(session?.iat)).toBe(true);
+    expect(session?.iat).toBeGreaterThanOrEqual(avant);
+    expect(session?.iat).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
   });
 });
 
@@ -79,6 +93,20 @@ describe("readSessionToken", () => {
     await expect(readSessionToken()).resolves.toBeNull();
   });
 
+  it("renvoie null sur un jeton signé sans date d'émission", async () => {
+    // Sans `iat`, la révocation d'ADR-018 §8 n'aurait rien à comparer : un
+    // tel jeton survivrait à toute réinitialisation. `createSession` en pose
+    // toujours une ; un jeton qui n'en a pas n'a pas été émis par nous.
+    const { SignJWT } = await import("jose");
+    const token = await new SignJWT({ roles: ["ROLE_ADMIN"] })
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject("user-1")
+      .setExpirationTime("7d")
+      .sign(new TextEncoder().encode(process.env["SESSION_SECRET"]));
+    store.get.mockReturnValue({ value: token });
+    await expect(readSessionToken()).resolves.toBeNull();
+  });
+
   it("renvoie null sur un jeton qui n'est pas un JWT", async () => {
     store.get.mockReturnValue({ value: "pas.un.jwt" });
     await expect(readSessionToken()).resolves.toBeNull();
@@ -107,7 +135,7 @@ function jumeauDeSignature(token: string): string {
   return `${header}.${payload}.${signature.slice(0, -1)}${jumeau}`;
 }
 
-describe("readSessionToken — pourquoi le test de signature est intermittent", () => {
+describe("readSessionToken : pourquoi le test de signature est intermittent", () => {
   it("accepte une réécriture du dernier caractère qui ne change aucun octet", async () => {
     await createSession("user-1", ["ROLE_ADMIN"]);
     const token = store.set.mock.calls[0]![1] as string;
@@ -120,6 +148,7 @@ describe("readSessionToken — pourquoi le test de signature est intermittent", 
     await expect(readSessionToken()).resolves.toEqual({
       sub: "user-1",
       roles: ["ROLE_ADMIN"],
+      iat: expect.any(Number),
     });
   });
 

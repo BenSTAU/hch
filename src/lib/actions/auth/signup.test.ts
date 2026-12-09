@@ -94,15 +94,38 @@ function compte(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  hashPassword.mockResolvedValue("$2b$10$hashbcryptfictif");
+  hashPassword.mockResolvedValue("$argon2id$hashfictif");
   findAccountForSignup.mockResolvedValue(null);
   createLocalAccount.mockResolvedValue({ userId: "user-1" });
   sendActivationEmail.mockResolvedValue(undefined);
   consumeRateLimit.mockResolvedValue({ allowed: true });
 });
 
-describe("signup — email libre", () => {
-  it("crée le compte avec le hash bcrypt du mot de passe soumis", async () => {
+describe("signup : un hachage par soumission, sur chaque issue", () => {
+  // Décompte exact, sans chronomètre : il complète
+  // `signup.timing.test.ts`, qui garde la même propriété telle qu'un
+  // attaquant la mesure. Deux hachages sur une issue et un seul sur une autre
+  // rouvriraient le canal temporel avec un facteur 2.
+  it.each([
+    ["email libre", null],
+    ["compte jamais activé", compte()],
+    [
+      "compte déjà activé",
+      compte({ isActive: true, hasCompletedEmailVerification: true }),
+    ],
+    [
+      "compte désactivé",
+      compte({ isActive: false, hasCompletedEmailVerification: true }),
+    ],
+  ])("%s", async (_, existant) => {
+    findAccountForSignup.mockResolvedValue(existant);
+    await soumettre(FORMULAIRE);
+    expect(hashPassword).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("signup : email libre", () => {
+  it("crée le compte avec le hash du mot de passe soumis", async () => {
     await soumettre(FORMULAIRE);
 
     expect(hashPassword).toHaveBeenCalledWith("un-mot-de-passe-long");
@@ -111,7 +134,7 @@ describe("signup — email libre", () => {
         email: "camille@example.test",
         firstname: "Camille",
         lastname: "Durand",
-        passwordHash: "$2b$10$hashbcryptfictif",
+        passwordHash: "$argon2id$hashfictif",
       }),
     );
   });
@@ -160,7 +183,24 @@ describe("signup — email libre", () => {
   });
 });
 
-describe("signup — compte existant jamais activé", () => {
+describe("signup : compte existant jamais activé", () => {
+  it("sort par la même redirection, sans email, quand le quota ne répond pas", async () => {
+    // Constat B2 de l'agent testeur : `consumeRateLimit` tient une
+    // transaction sous verrou, qui peut expirer sous une rafale sur la même
+    // clé. Seule cette issue l'appelle : une erreur qui remonterait ici serait
+    // un oracle (« ce compte attend son activation »). Refus par défaut.
+    const erreur = vi.spyOn(console, "error").mockImplementation(() => {});
+    findAccountForSignup.mockResolvedValue(compte());
+    consumeRateLimit.mockRejectedValue(new Error("P2028 transaction expirée"));
+
+    await expect(signup(FORMULAIRE)).rejects.toThrow("NEXT_REDIRECT");
+    expect(redirect).toHaveBeenCalledWith(CONFIRMATION);
+    expect(replacePendingEmailVerificationToken).not.toHaveBeenCalled();
+    expect(sendActivationEmail).not.toHaveBeenCalled();
+    expect(erreur).toHaveBeenCalled();
+    erreur.mockRestore();
+  });
+
   beforeEach(() => {
     findAccountForSignup.mockResolvedValue(compte());
   });
@@ -230,7 +270,7 @@ describe("signup — compte existant jamais activé", () => {
   });
 });
 
-describe("signup — compte existant déjà activé", () => {
+describe("signup : compte existant déjà activé", () => {
   beforeEach(() => {
     findAccountForSignup.mockResolvedValue(
       compte({ isActive: true, hasCompletedEmailVerification: true }),
@@ -260,12 +300,12 @@ describe("signup — compte existant déjà activé", () => {
   });
 });
 
-describe("signup — compte désactivé par un administrateur", () => {
+describe("signup : compte désactivé par un administrateur", () => {
   it("n'envoie aucun lien qui le réactiverait", async () => {
     // Conséquence de la consolidation `is_activated` → `is_active` du
     // dictionnaire v2 (mcd-dictionnaire.md:89) : les deux états sont
     // indistinguables sur cette colonne. Le discriminant retenu est l'historique
-    // des jetons — un compte qui a DÉJÀ consommé un jeton d'activation a été
+    // des jetons : un compte qui a DÉJÀ consommé un jeton d'activation a été
     // activé une fois, donc son `is_active = false` vient de l'administrateur.
     findAccountForSignup.mockResolvedValue(
       compte({ isActive: false, hasCompletedEmailVerification: true }),
@@ -279,7 +319,7 @@ describe("signup — compte désactivé par un administrateur", () => {
   });
 });
 
-describe("signup — échec d'envoi", () => {
+describe("signup : échec d'envoi", () => {
   // Un échec d'envoi signalé à l'écran serait un ORACLE : il ne peut naître
   // que sur un chemin ayant TENTÉ un envoi, donc jamais sur « compte déjà
   // activé ». Réponse uniforme (Constitution §4.2), bruit côté exploitant
@@ -310,14 +350,14 @@ describe("signup — échec d'envoi", () => {
     const nominal = await soumettre(FORMULAIRE);
 
     // `undefined` des deux côtés : la redirection a levé, donc l'appelant ne
-    // reçoit RIEN — et deux « rien » sont indiscernables par construction.
+    // reçoit RIEN : et deux « rien » sont indiscernables par construction.
     // `?? {}` parce que `JSON.stringify(undefined)` ne renvoie pas une chaîne.
     expect(enPanne).toEqual(nominal);
     expect(JSON.stringify(enPanne ?? {})).not.toContain("seizecaracteres");
     expect(JSON.stringify(enPanne ?? {})).not.toContain("smtp.gmail.com");
   });
 
-  it("tente quand même l'envoi — ce n'est pas un renoncement", async () => {
+  it("tente quand même l'envoi : ce n'est pas un renoncement", async () => {
     // Le corollaire à ne pas perdre : l'envoi uniforme ne veut pas dire pas
     // d'envoi. Le compte est créé ET le lien part ; seul son sort est muet.
     sendActivationEmail.mockRejectedValue(new Error("EAUTH"));
@@ -329,7 +369,7 @@ describe("signup — échec d'envoi", () => {
   });
 });
 
-describe("signup — le canal d'échec d'envoi face à l'anti-énumération", () => {
+describe("signup : le canal d'échec d'envoi face à l'anti-énumération", () => {
   // ⚠️ Le chemin « déjà activé » ne tente aucun envoi, donc il redirige
   // toujours. Un échec de transport visible ferait du formulaire l'oracle que
   // la Constitution §4.2 interdit : erreur ⇒ email libre ou en attente,
@@ -371,7 +411,7 @@ describe("signup — le canal d'échec d'envoi face à l'anti-énumération", ()
   });
 });
 
-describe("signup — course sur l'index unique de `users.email`", () => {
+describe("signup : course sur l'index unique de `users.email`", () => {
   // La lecture et l'insertion ne sont pas atomiques entre elles : deux
   // soumissions concurrentes du même email libre passent toutes deux le
   // contrôle, et la seconde heurte `users_email_key` (P2002). Le bouton
@@ -394,7 +434,34 @@ describe("signup — course sur l'index unique de `users.email`", () => {
   });
 });
 
-describe("signup — validation", () => {
+describe("signup : validation", () => {
+  it("refuse un mot de passe courant, sur le champ, sans hacher ni créer", async () => {
+    const result = await soumettre({
+      ...FORMULAIRE,
+      password: "qwerty123456",
+      passwordConfirmation: "qwerty123456",
+    });
+
+    expect(JSON.stringify(result?.validationErrors)).toContain(
+      "Ce mot de passe fait partie des plus courants : choisissez-en un autre",
+    );
+    expect(hashPassword).not.toHaveBeenCalled();
+    expect(createLocalAccount).not.toHaveBeenCalled();
+  });
+
+  it("refuse un mot de passe qui contient le nom saisi, et dit pourquoi", async () => {
+    const result = await soumettre({
+      ...FORMULAIRE,
+      password: "durand-et-son-velo",
+      passwordConfirmation: "durand-et-son-velo",
+    });
+
+    expect(JSON.stringify(result?.validationErrors)).toContain(
+      "Le mot de passe ne doit contenir ni votre nom, ni votre prénom, ni votre adresse email, ni le nom du service",
+    );
+    expect(createLocalAccount).not.toHaveBeenCalled();
+  });
+
   it("refuse deux mots de passe différents sans toucher à la base", async () => {
     const result = await soumettre({
       ...FORMULAIRE,
@@ -427,7 +494,7 @@ describe("signup — validation", () => {
   });
 });
 
-describe("signupFormAction — adaptateur `useActionState`", () => {
+describe("signupFormAction : adaptateur `useActionState`", () => {
   it("convertit le FormData et aboutit à la redirection", async () => {
     const formData = new FormData();
     formData.set("firstname", "Camille");

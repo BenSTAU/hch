@@ -1,8 +1,11 @@
 import "server-only";
 
-import { findUserForLogin } from "@/lib/db/queries/auth";
+import {
+  findUserForLogin,
+  replaceLocalPasswordHash,
+} from "@/lib/db/queries/auth";
 
-import { verifyPassword } from "./password";
+import { hashPassword, needsRehash, verifyPassword } from "./password";
 
 export type AuthenticatedUser = {
   id: string;
@@ -18,40 +21,44 @@ export type AuthenticationResult =
 
 const REFUSED: AuthenticationResult = { ok: false };
 
-/// Hash de leurre, cost 10, d'une valeur qui n'est le mot de passe de personne.
-/// Il n'est pas là pour être trouvé mais pour être **comparé** : sans lui, les
-/// sorties anticipées répondent en 0,03 ms là où une vraie vérification coûte
-/// 21 ms, et l'existence d'un compte se lit au chronomètre.
-const DECOY_HASH =
-  "$2b$10$nDF1izA/BI0SXMpBi0xXMuRqCk.NQcMvaKhnF4RuRJaE.yt/P27oC";
-
 export async function authenticateWithPassword(
   email: string,
   password: string,
 ): Promise<AuthenticationResult> {
   const user = await findUserForLogin(email);
+  const stored = user?.authProviders[0]?.passwordHash ?? null;
 
-  // Les quatre causes de refus — email inconnu, pas de provider local, mot de
-  // passe faux, compte désactivé — produisent le même objet ET consomment le
-  // même temps. L'égalité des réponses ne suffit pas : le message est
-  // identique depuis le début, c'est le chronomètre qui trahissait.
-  if (!user) {
-    await verifyPassword(password, DECOY_HASH);
-    return REFUSED;
-  }
+  // Les quatre causes de refus (email inconnu, pas de provider local, mot de
+  // passe faux, compte désactivé) produisent le même objet ET consomment le
+  // même temps : sans hash à vérifier, `verifyPassword` calcule le leurre.
+  const ok = await verifyPassword(password, stored);
+  if (!user || !stored || !ok) return REFUSED;
 
-  const local = user.authProviders[0];
-  if (!local?.passwordHash) {
-    await verifyPassword(password, DECOY_HASH);
-    return REFUSED;
-  }
-
-  const ok = await verifyPassword(password, local.passwordHash);
-  if (!ok) return REFUSED;
-
-  // Après bcrypt, délibérément : remonter ce garde rouvrirait le canal que les
-  // deux leurres ci-dessus viennent de fermer.
+  // Après le hachage, délibérément : remonter ce garde rouvrirait le canal que
+  // le leurre vient de fermer.
   if (!user.isActive) return REFUSED;
 
+  // Migration au login (ADR-018 §3), sur connexion réussie seulement.
+  if (needsRehash(stored)) await upgradeHash(user.id, stored, password);
+
   return { ok: true, user: { id: user.id, roles: user.roles } };
+}
+
+/// Le recalcul améliore le stockage sans conditionner l'accès : un échec se
+/// journalise et la connexion suivante réessaie. Il ne touche pas à
+/// `sessions_revoked_at`, ce n'est pas un changement de mot de passe.
+async function upgradeHash(
+  userId: string,
+  oldHash: string,
+  password: string,
+): Promise<void> {
+  try {
+    await replaceLocalPasswordHash({
+      userId,
+      ancienHash: oldHash,
+      nouveauHash: await hashPassword(password),
+    });
+  } catch (error) {
+    console.error(`[auth] recalcul du hash de ${userId} impossible :`, error);
+  }
 }

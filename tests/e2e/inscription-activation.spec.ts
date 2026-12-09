@@ -95,9 +95,10 @@ test.describe("inscription", () => {
 
     expect(compte?.authProviders).toHaveLength(1);
     expect(compte?.authProviders[0]?.provider).toBe("local");
-    // Le hash bcrypt, et rien qui ressemble au mot de passe soumis.
+    // Un hash Argon2id aux paramètres d'ADR-018 §1, et rien qui ressemble au
+    // mot de passe soumis.
     expect(compte?.authProviders[0]?.passwordHash).toMatch(
-      /^\$2[aby]\$1[0-9]\$/,
+      /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/,
     );
     expect(compte?.authProviders[0]?.passwordHash).not.toContain(MOT_DE_PASSE);
 

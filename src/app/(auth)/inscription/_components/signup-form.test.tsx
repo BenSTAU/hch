@@ -1,4 +1,4 @@
-// Formulaire d'inscription — `US-COMPTE-CREER` §Accessibilité AA v1.
+// Formulaire d'inscription : `US-COMPTE-CREER` §Accessibilité AA v1.
 //
 // C'est l'un des deux écrans que la SPEC §6.3.2 place au niveau **AA**, quand
 // tout le reste de la v1 est au niveau A, au motif que c'est un point d'entrée.
@@ -48,10 +48,10 @@ async function remplirEtSoumettre(
   await user.click(screen.getByRole("button", { name: "Créer mon compte" }));
 }
 
-describe("SignupForm — structure accessible", () => {
+describe("SignupForm : structure accessible", () => {
   it("associe un label explicite à chacun des cinq champs", () => {
     // WCAG 3.3.2 (A), RGAA 11.1. `getByLabelText` échoue si l'association
-    // `<label for>` ↔ `id` manque — c'est le test, pas un détour.
+    // `<label for>` ↔ `id` manque : c'est le test, pas un détour.
     render(<SignupForm />);
 
     for (const label of Object.values(CHAMPS)) {
@@ -87,7 +87,7 @@ describe("SignupForm — structure accessible", () => {
     );
   });
 
-  it("annonce la règle des 12 caractères AVANT toute soumission", () => {
+  it("annonce les règles du mot de passe AVANT toute soumission", () => {
     // WCAG 3.3.2 (AA), exigé mot pour mot par la SPEC
     // (module-1-utilisateurs.md:192) : « affichées **avant** la soumission et
     // associées au champ via `aria-describedby` ». Un message qui n'apparaît
@@ -101,12 +101,16 @@ describe("SignupForm — structure accessible", () => {
     const textes = decrits
       .map((id) => document.getElementById(id)?.textContent ?? "")
       .join(" ");
-    expect(textes).toContain("12 caractères");
+    // ADR-018 §4 (T-B1-04) : la borne haute et la liste noire s'annoncent
+    // avec le minimum, pour que le refus ne fasse rien deviner.
+    expect(textes).toContain(
+      "De 12 à 128 caractères. Évitez les mots de passe courants et votre nom.",
+    );
   });
 
   it("poste par `action` et non par `onSubmit`", () => {
     // Leçon T-J0-04 : un `<form>` sans attribut `action` se soumet NATIVEMENT en
-    // GET tant que React n'a pas hydraté — tous les champs en query string, mots
+    // GET tant que React n'a pas hydraté : tous les champs en query string, mots
     // de passe compris, donc dans l'historique, les journaux nginx et le
     // `Referer`.
     render(<SignupForm />);
@@ -119,7 +123,7 @@ describe("SignupForm — structure accessible", () => {
 
   it("ne porte aucune violation détectable par axe-core", async () => {
     // DoD T-V3-02 : « `jest-axe` : zéro violation sur la page d'inscription ».
-    // axe-core en jsdom ne mesure pas les contrastes — c'est
+    // axe-core en jsdom ne mesure pas les contrastes : c'est
     // `@axe-core/playwright` qui le fait, au navigateur, sur les golden paths.
     const { container } = render(<SignupForm />);
 
@@ -127,7 +131,7 @@ describe("SignupForm — structure accessible", () => {
   });
 });
 
-describe("SignupForm — soumission", () => {
+describe("SignupForm : soumission", () => {
   it("transmet les cinq champs à l'action", async () => {
     const user = userEvent.setup();
     render(<SignupForm />);
@@ -143,7 +147,7 @@ describe("SignupForm — soumission", () => {
 
   it("désactive le bouton pendant la soumission", async () => {
     // Sans ça, un double clic produit deux inscriptions concurrentes pour le
-    // même email, dont l'une échouera sur l'index unique — en 500.
+    // même email, dont l'une échouera sur l'index unique : en 500.
     let resoudre: (state: unknown) => void = () => {};
     signupFormAction.mockImplementation(
       () => new Promise((r) => (resoudre = r)),
@@ -160,7 +164,7 @@ describe("SignupForm — soumission", () => {
   });
 });
 
-describe("SignupForm — restitution des erreurs", () => {
+describe("SignupForm : restitution des erreurs", () => {
   const ERREURS = {
     fieldErrors: {
       email: "Email invalide",

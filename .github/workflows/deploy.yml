@@ -1,4 +1,4 @@
-# Pipeline de déploiement HomeCycl'Home — T-J0-08, étendu par T-J0-09.
+# Pipeline de déploiement HomeCycl'Home : T-J0-08, étendu par T-J0-09.
 #
 # Cinq jobs enchaînés par `needs:`, sur un artefact UNIQUE : l'image est
 # construite une fois, taguée par le SHA du commit, et promue de staging vers
@@ -35,19 +35,19 @@ jobs:
 
       # Les deux `.example` sont attendus au dépôt (T-J0-01, T-J0-02) : les
       # exclure est précisément ce qui distingue un modèle d'un secret. Sans le
-      # `grep -v`, ce contrôle échouerait à chaque run — défaut de PLAN S3 §6
+      # `grep -v`, ce contrôle échouerait à chaque run : défaut de PLAN S3 §6
       # relevé en T-J0-02, corrigé ici.
       - name: Aucun fichier d'environnement versionné
         run: |
           if git ls-files | grep -E '(^|/)\.env(\.[^.]+)?$' | grep -v '\.example$'; then
-            echo "::error::Fichier d'environnement versionné — voir ci-dessus."
+            echo "::error::Fichier d'environnement versionné : voir ci-dessus."
             exit 1
           fi
 
       # Pas de `version:` ici : `packageManager: "pnpm@10.33.2"` du
       # package.json (DoD T-J0-01) fait autorité, et l'action REFUSE de
       # démarrer quand les deux sont présents. PLAN S3 §3 prescrivait
-      # `with: { version: 10 }` — défaut d'amont, révélé au run 31167218308.
+      # `with: { version: 10 }` : défaut d'amont, révélé au run 31167218308.
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
@@ -98,7 +98,7 @@ jobs:
 
   # Barrière pré-déploiement : l'image face à une base jetable, sans nginx, sans
   # VPS, sans réseau de production. Le smoke des deux jobs suivants couvre
-  # l'autre surface — la chaîne déployée. Deux surfaces, pas un doublon
+  # l'autre surface : la chaîne déployée. Deux surfaces, pas un doublon
   # (cadrage T-J0-09 du 2026-08-07).
   e2e:
     needs: build-push
@@ -115,7 +115,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Le scénario lit `audit_logs` par Prisma — la seule des deux surfaces où
+      # Le scénario lit `audit_logs` par Prisma : la seule des deux surfaces où
       # c'est possible, les bases déployées n'étant joignables ni du runner ni
       # d'internet (PLAN S3 §2).
       - run: pnpm exec prisma generate
@@ -136,7 +136,7 @@ jobs:
         run: mkdir -p uploads-test && sudo chown 1001:1001 uploads-test
 
       # Migrations et seed AVANT de lever l'application, et dans le même
-      # conteneur éphémère — exactement la séquence des deux déploiements.
+      # conteneur éphémère : exactement la séquence des deux déploiements.
       # L'exercer ici, c'est la tester avant qu'elle ne touche un environnement.
       - name: Migrations et seed sur la base jetable
         env:
@@ -144,6 +144,14 @@ jobs:
         run: |
           docker compose -f docker-compose.test.yml --profile e2e run --rm -T hch-app-test \
             sh -c "prisma migrate deploy && node prisma/seed.js"
+
+      # Étage « vraie base » d'ADR-014 (`*.db.test.ts`, T-B1-04) : le SQL réel
+      # et la concurrence, que `pnpm test` ne voit que contre un Prisma mocké.
+      # Même base jetable, déjà migrée ; les clés de test sont effacées.
+      - name: Tests sur vraie base
+        env:
+          DATABASE_URL: postgresql://hch:hch@127.0.0.1:5435/hch
+        run: pnpm test:db
 
       - name: Lever l'image
         env:
@@ -155,7 +163,7 @@ jobs:
       - name: Barrière Playwright
         env:
           HCH_E2E_BASE_URL: http://127.0.0.1:3000
-          # Port publié par docker-compose.test.yml — l'application, elle,
+          # Port publié par docker-compose.test.yml : l'application, elle,
           # joint la base par son nom de service sur le réseau du projet.
           DATABASE_URL: postgresql://hch:hch@127.0.0.1:5435/hch
           # Les mêmes valeurs jetables que le compose : elles ne sont pas des
@@ -209,11 +217,11 @@ jobs:
             # Le tag EN SERVICE, capturé avant qu'on touche à quoi que ce soit.
             # C'est la seule cible de rollback valable : le compose résout
             # `${IMAGE_TAG}`, il ne regarde jamais `latest`. Vide au tout premier
-            # déploiement — il n'y a alors rien vers quoi revenir.
+            # déploiement : il n'y a alors rien vers quoi revenir.
             PREVIOUS_TAG=$(docker inspect "$CONTAINER" --format='{{.Config.Image}}' 2>/dev/null || echo "")
             # Persisté sur la pile : le smoke tourne dans un AUTRE step, et
             # une variable de shell ne traverse pas la frontière SSH. Après le
-            # `up -d`, `{{.Config.Image}}` retournerait le nouveau tag — cette
+            # `up -d`, `{{.Config.Image}}` retournerait le nouveau tag : cette
             # valeur n'est plus recalculable une fois le déploiement fait.
             printf '%s' "$PREVIOUS_TAG" > .previous-tag
 
@@ -248,19 +256,19 @@ jobs:
             for _ in $(seq 1 30); do
               if docker exec "$CONTAINER" wget --quiet --tries=1 --spider \
                  http://127.0.0.1:3000/api/health 2>/dev/null; then
-                echo "✓ healthcheck OK — $CONTAINER"
+                echo "✓ healthcheck OK : $CONTAINER"
                 exit 0
               fi
               sleep 2
             done
 
-            echo "✗ healthcheck KO après 60 s — $CONTAINER"
+            echo "✗ healthcheck KO après 60 s : $CONTAINER"
             if [ -n "$PREVIOUS_TAG" ]; then
               echo "rollback vers $PREVIOUS_TAG"
               export IMAGE_TAG="${PREVIOUS_TAG##*:}"
               docker compose --env-file .env.prod -f docker-compose.prod.yml up -d hch-app
             else
-              echo "aucun déploiement antérieur — rien vers quoi revenir"
+              echo "aucun déploiement antérieur : rien vers quoi revenir"
             fi
             exit 1
 
@@ -301,7 +309,7 @@ jobs:
       # mais l'application ne fait pas ce qu'elle doit. On revient à l'image
       # précédente.
       #
-      # ⚠️ Les MIGRATIONS, elles, ne sont pas défaites — elles ont été
+      # ⚠️ Les MIGRATIONS, elles, ne sont pas défaites : elles ont été
       # appliquées avant le healthcheck. L'image précédente se retrouve donc
       # face à un schéma plus récent. C'est le point ouvert « rollback des
       # migrations », que ce rollback-ci ne referme pas.
@@ -311,9 +319,9 @@ jobs:
       # qu'elle ait jamais été fumée. Relevé par l'agent testeur (C9).
       #
       # `steps.deploy.outcome == 'success'` exclut le cas où le script SSH a
-      # déjà basculé lui-même sur l'échec du healthcheck — pas de double
+      # déjà basculé lui-même sur l'échec du healthcheck : pas de double
       # rollback.
-      - name: Rollback — échec après un déploiement réussi
+      - name: Rollback, échec après un déploiement réussi
         if: failure() && steps.deploy.outcome == 'success'
         uses: appleboy/ssh-action@v1.2.0
         with:
@@ -326,16 +334,16 @@ jobs:
 
             PREVIOUS_TAG=$(cat .previous-tag 2>/dev/null || echo "")
             if [ -z "$PREVIOUS_TAG" ]; then
-              echo "aucun déploiement antérieur enregistré — rien vers quoi revenir"
+              echo "aucun déploiement antérieur enregistré : rien vers quoi revenir"
               exit 0
             fi
 
             export IMAGE_TAG="${PREVIOUS_TAG##*:}"
             docker compose --env-file .env.prod -f docker-compose.prod.yml up -d hch-app
-            echo "rollback effectué vers $PREVIOUS_TAG — migrations NON défaites"
+            echo "rollback effectué vers $PREVIOUS_TAG : migrations NON défaites"
 
   # Corps strictement identique à deploy-staging : seules les deux variables de
-  # tête changent. Toute correction apportée à l'un doit l'être à l'autre —
+  # tête changent. Toute correction apportée à l'un doit l'être à l'autre -
   # factoriser en action composite si le doublon devient gênant (PLAN S3 §3).
   deploy-prod:
     needs: deploy-staging
@@ -362,7 +370,7 @@ jobs:
             PREVIOUS_TAG=$(docker inspect "$CONTAINER" --format='{{.Config.Image}}' 2>/dev/null || echo "")
             # Persisté sur la pile : le smoke tourne dans un AUTRE step, et
             # une variable de shell ne traverse pas la frontière SSH. Après le
-            # `up -d`, `{{.Config.Image}}` retournerait le nouveau tag — cette
+            # `up -d`, `{{.Config.Image}}` retournerait le nouveau tag : cette
             # valeur n'est plus recalculable une fois le déploiement fait.
             printf '%s' "$PREVIOUS_TAG" > .previous-tag
 
@@ -385,19 +393,19 @@ jobs:
             for _ in $(seq 1 30); do
               if docker exec "$CONTAINER" wget --quiet --tries=1 --spider \
                  http://127.0.0.1:3000/api/health 2>/dev/null; then
-                echo "✓ healthcheck OK — $CONTAINER"
+                echo "✓ healthcheck OK : $CONTAINER"
                 exit 0
               fi
               sleep 2
             done
 
-            echo "✗ healthcheck KO après 60 s — $CONTAINER"
+            echo "✗ healthcheck KO après 60 s : $CONTAINER"
             if [ -n "$PREVIOUS_TAG" ]; then
               echo "rollback vers $PREVIOUS_TAG"
               export IMAGE_TAG="${PREVIOUS_TAG##*:}"
               docker compose --env-file .env.prod -f docker-compose.prod.yml up -d hch-app
             else
-              echo "aucun déploiement antérieur — rien vers quoi revenir"
+              echo "aucun déploiement antérieur : rien vers quoi revenir"
             fi
             exit 1
 
@@ -414,7 +422,7 @@ jobs:
 
       - run: pnpm exec playwright install --with-deps chromium
 
-      # LECTURE SEULE — `read` et non `write`. Décision du cadrage T-J0-09 :
+      # LECTURE SEULE : `read` et non `write`. Décision du cadrage T-J0-09 :
       # un test qui écrit en production à chaque déploiement laisse une donnée
       # que rien ne nettoie (le seed établit sans rétablir), et une clé de
       # sonde dédiée serait visible dans l'écran d'administration, dont le
@@ -433,9 +441,9 @@ jobs:
       # qu'elle ait jamais été fumée. Relevé par l'agent testeur (C9).
       #
       # `steps.deploy.outcome == 'success'` exclut le cas où le script SSH a
-      # déjà basculé lui-même sur l'échec du healthcheck — pas de double
+      # déjà basculé lui-même sur l'échec du healthcheck : pas de double
       # rollback.
-      - name: Rollback — échec après un déploiement réussi
+      - name: Rollback, échec après un déploiement réussi
         if: failure() && steps.deploy.outcome == 'success'
         uses: appleboy/ssh-action@v1.2.0
         with:
@@ -448,10 +456,10 @@ jobs:
 
             PREVIOUS_TAG=$(cat .previous-tag 2>/dev/null || echo "")
             if [ -z "$PREVIOUS_TAG" ]; then
-              echo "aucun déploiement antérieur enregistré — rien vers quoi revenir"
+              echo "aucun déploiement antérieur enregistré : rien vers quoi revenir"
               exit 0
             fi
 
             export IMAGE_TAG="${PREVIOUS_TAG##*:}"
             docker compose --env-file .env.prod -f docker-compose.prod.yml up -d hch-app
-            echo "rollback effectué vers $PREVIOUS_TAG — migrations NON défaites"
+            echo "rollback effectué vers $PREVIOUS_TAG : migrations NON défaites"

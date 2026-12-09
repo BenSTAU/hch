@@ -9,7 +9,7 @@ import { db } from "@/lib/db/client";
 ///
 /// `deletedAt: null` filtre les comptes pseudonymisés : le droit à l'oubli a
 /// été exercé, l'identité ne doit plus permettre de se connecter. Le compte
-/// désactivé (`isActive = false`), lui, est bien renvoyé — c'est l'appelant
+/// désactivé (`isActive = false`), lui, est bien renvoyé : c'est l'appelant
 /// qui le refuse, avec le même message que les autres causes.
 export async function findUserForLogin(email: string) {
   return db.user.findUnique({
@@ -26,7 +26,27 @@ export async function findUserForLogin(email: string) {
   });
 }
 
-/// Valeur exigée par le CHECK SQL de la migration 001 — le dictionnaire
+/// Remplace le hash du provider local par sa version recalculée au login
+/// (ADR-018 §3). Écriture CONDITIONNÉE à l'ancien hash : un mot de passe changé
+/// entre la vérification et cette écriture ne matche plus, et n'est pas
+/// écrasé. Rend `false` dans ce cas, rien n'est écrit.
+export async function replaceLocalPasswordHash(input: {
+  userId: string;
+  ancienHash: string;
+  nouveauHash: string;
+}): Promise<boolean> {
+  const { count } = await db.authProvider.updateMany({
+    where: {
+      userId: input.userId,
+      provider: "local",
+      passwordHash: input.ancienHash,
+    },
+    data: { passwordHash: input.nouveauHash },
+  });
+  return count === 1;
+}
+
+/// Valeur exigée par le CHECK SQL de la migration 001 : le dictionnaire
 /// §verification_tokens fixe l'énumération à `email_verification | password_reset`.
 /// Une faute de frappe ne se verrait qu'à l'insertion.
 export const EMAIL_VERIFICATION_PURPOSE = "email_verification";
@@ -47,7 +67,7 @@ export type SignupAccountState = {
 ///
 /// `deletedAt` n'est PAS filtré ici, à la différence de `findUserForLogin` :
 /// l'index unique sur `users.email` ne connaît pas cette nuance, et masquer une
-/// ligne existante ferait échouer l'insertion sur une contrainte — donc en 500,
+/// ligne existante ferait échouer l'insertion sur une contrainte, donc en 500,
 /// au lieu du message générique attendu.
 export async function findAccountForSignup(
   email: string,
@@ -74,7 +94,7 @@ export async function findAccountForSignup(
   };
 }
 
-/// Crée le compte, son provider local et son premier jeton d'activation — les
+/// Crée le compte, son provider local et son premier jeton d'activation, les
 /// trois dans la MÊME transaction.
 ///
 /// Sans atomicité, un échec après `users` laisse un compte sans mot de passe et
@@ -94,7 +114,7 @@ export async function createLocalAccount(input: {
   email: string;
   firstname: string;
   lastname: string;
-  /// `undefined` laisse la colonne NULL — elle est nullable depuis la migration
+  /// `undefined` laisse la colonne NULL : elle est nullable depuis la migration
   /// 004, et le CHECK E.164 passe sur NULL.
   phone?: string | undefined;
   passwordHash: string;
@@ -141,7 +161,7 @@ export async function createLocalAccount(input: {
   });
 }
 
-/// Remplace le jeton d'activation en attente — `US-COMPTE-ACTIVER` §Renvoi :
+/// Remplace le jeton d'activation en attente, `US-COMPTE-ACTIVER` §Renvoi :
 /// « un nouveau token est généré (précédent invalidé) ». Laisser vivre l'ancien
 /// donnerait deux liens valides pour un compte, donc deux fenêtres au lieu d'une.
 ///
@@ -222,7 +242,7 @@ export async function findEmailVerificationToken(tokenHash: string): Promise<{
 /// compte, et `deletedAt: null` à un lien de ressusciter une identité
 /// pseudonymisée. Sans eux, l'update passerait sur n'importe quel état.
 ///
-/// **Lève P2025** quand rien n'a matché — course perdue, ou compte devenu
+/// **Lève P2025** quand rien n'a matché : course perdue, ou compte devenu
 /// inéligible. Comme pour `createLocalAccount`, ce module ne décide pas du
 /// message : c'est `src/lib/actions/auth/activate.ts` qui en fait « compte déjà
 /// activé », le libellé que la SPEC prévoit pour un jeton consommé.
@@ -255,6 +275,7 @@ export async function findUserById(id: string) {
       firstname: true,
       lastname: true,
       roles: true,
+      sessionsRevokedAt: true,
     },
   });
 }

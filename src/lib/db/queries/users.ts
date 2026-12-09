@@ -36,8 +36,8 @@ export type ResultatSuppressionCompte =
 
 /// Droit à l'oubli - `US-COMPTE-SUPPRIMER`, pseudonymisation in-place.
 ///
-/// Le mot de passe se vérifie **hors** de la transaction : `bcrypt.compare`
-/// coûte une centaine de millisecondes, et les tenir avec des lignes verrouillées
+/// Le mot de passe se vérifie **hors** de la transaction : un hachage coûte
+/// des dizaines de millisecondes, et les tenir avec des lignes verrouillées
 /// sérialiserait les écritures sur `users` pour la durée d'un hachage. Ce qui
 /// décide d'une écriture reste dans la transaction - la garde du dernier
 /// administrateur et l'état du compte.
@@ -129,7 +129,7 @@ export async function pseudonymiserCompte(params: {
       throw erreur;
     }
 
-    // Les identifiants partent avec l'identité : le hash bcrypt désigne la
+    // Les identifiants partent avec l'identité : le hash du mot de passe désigne la
     // personne, les jetons Google ouvrent son compte tiers.
     await tx.authProvider.deleteMany({ where: { userId: params.userId } });
     await tx.verificationToken.deleteMany({ where: { userId: params.userId } });

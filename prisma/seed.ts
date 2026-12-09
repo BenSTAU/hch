@@ -24,12 +24,13 @@ loadEnvFile({ path: ".env.local", quiet: true });
 loadEnvFile({ path: ".env", quiet: true });
 
 import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcrypt";
+import { argon2id, hash as argon2Hash } from "argon2";
+
+// Chemin relatif et non `@/` : le seed est transpilé par esbuild au build de
+// l'image, hors de la résolution de Next.
+import { ARGON2_PARAMS } from "../src/lib/auth/argon2-params";
 
 const db = new PrismaClient();
-
-/// Cost 10, plancher OWASP retenu par ADR-005 v2.
-const BCRYPT_COST = 10;
 
 /// Deux administrateurs, et non un. Avec un seul compte, le trigger « dernier
 /// administrateur protégé » (PLAN S2 §5.2) n'est pas démontrable : toute
@@ -322,7 +323,13 @@ async function main() {
     );
   }
 
-  const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+  // Mêmes algorithme et paramètres que `hashPassword` (ADR-018), forme NFC
+  // comprise : un seed resté en bcrypt remettrait les comptes seedés à
+  // l'ancien algorithme à chaque déploiement.
+  const passwordHash = await argon2Hash(password.normalize("NFC"), {
+    type: argon2id,
+    ...ARGON2_PARAMS,
+  });
 
   // Les comptes seedés sont **pré-vérifiés** : personne ne cliquera de lien
   // d'activation pour eux. Sans cette date, ils sont « jamais activés » aux yeux

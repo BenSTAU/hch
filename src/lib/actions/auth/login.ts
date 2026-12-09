@@ -45,8 +45,8 @@ export const login = actionClient
     const result = await authenticateWithPassword(email, password);
 
     // Une seule branche d'échec, un seul message, un seul temps de réponse :
-    // les quatre causes passent toutes par bcrypt (leurre `DECOY_HASH` de
-    // `src/lib/auth/authenticate.ts`). Anti-énumération, Constitution §4.2.
+    // les quatre causes paient toutes un hachage (leurre `DECOY_HASH` de
+    // `src/lib/auth/password.ts`). Anti-énumération, Constitution §4.2.
     if (!result.ok) {
       await recordRateLimitAttempt(cle);
       return { error: LOGIN_REFUSED_MESSAGE };

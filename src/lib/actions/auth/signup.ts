@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { safeNextPath } from "@/lib/auth/next-path";
 import { hashPassword } from "@/lib/auth/password";
+import { checkPasswordPolicy } from "@/lib/auth/password-policy";
 import {
   generateVerificationToken,
   verificationTokenExpiry,
@@ -23,7 +24,25 @@ import {
   consumeRateLimit,
 } from "@/lib/rate-limit";
 import { actionClient } from "@/lib/safe-action";
-import { signupSchema } from "@/lib/validations/auth";
+import { PASSWORD_POLICY_MESSAGES, signupSchema } from "@/lib/validations/auth";
+
+/// Le schéma partagé, plus la liste noire et les termes du contexte (ADR-018
+/// §4), qui restent sur le serveur. Un refus porte sur le champ mot de passe
+/// et dit pourquoi ; il précède tout hachage et toute lecture du compte.
+const signupServerSchema = signupSchema.superRefine((data, ctx) => {
+  const verdict = checkPasswordPolicy(data.password, {
+    email: data.email,
+    firstname: data.firstname,
+    lastname: data.lastname,
+  });
+  if (!verdict.ok) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["password"],
+      message: PASSWORD_POLICY_MESSAGES[verdict.reason],
+    });
+  }
+});
 
 /// Écran unique de sortie, pour les trois issues. Deux retours distincts
 /// seraient un oracle d'énumération : soumettre une adresse suffirait à savoir
@@ -33,7 +52,7 @@ const AFTER_SIGNUP = "/inscription/confirmation";
 /// Aucune écriture dans `audit_logs` : Constitution §4.2 borne le journal aux
 /// suppressions, modifications tarifaires et anonymisations.
 export const signup = actionClient
-  .inputSchema(signupSchema)
+  .inputSchema(signupServerSchema)
   .action(async ({ parsedInput }) => {
     const { firstname, lastname, email, password, phone } = parsedInput;
 
@@ -42,9 +61,9 @@ export const signup = actionClient
     const retour = safeNextPath(parsedInput.next) ?? undefined;
 
     // AVANT toute lecture en base, et sur TOUS les chemins. Le hachage coûte
-    // ~21 ms ; un chemin qui l'éviterait répondrait en 0,03 ms et l'existence
-    // du compte se lirait au chronomètre. Même leurre que
-    // `src/lib/auth/authenticate.ts`.
+    // des dizaines de millisecondes ; un chemin qui l'éviterait répondrait en
+    // 0,03 ms et l'existence du compte se lirait au chronomètre. Même principe
+    // que le leurre de `src/lib/auth/password.ts`.
     const passwordHash = await hashPassword(password);
 
     const compte = await findAccountForSignup(email);
@@ -80,11 +99,21 @@ export const signup = actionClient
       // donc elle passe par le quota. Le cas complémentaire couvre le compte
       // activé ET le compte désactivé par un administrateur, qu'`is_active` ne
       // distingue pas : aucun email, un lien y rouvrirait un compte fermé.
+      //
+      // Une panne du quota (transaction expirée sous une rafale sur cette
+      // clé) vaut refus : remontée, elle donnerait à cette seule issue une
+      // réponse que les deux autres n'ont pas.
       const verdict = await consumeRateLimit(
         activationRateLimitKey(email),
         ACTIVATION_RESEND_LIMIT,
         ACTIVATION_RESEND_WINDOW_MS,
-      );
+      ).catch((error: unknown) => {
+        console.error(
+          `[signup] quota de renvoi illisible pour ${email} :`,
+          error,
+        );
+        return { allowed: false } as const;
+      });
 
       if (verdict.allowed) {
         const { token, tokenHash } = generateVerificationToken();
@@ -139,7 +168,7 @@ const CHAMPS: readonly ChampInscription[] = [
 export type SignupFormState = {
   error?: string;
   fieldErrors?: Partial<Record<ChampInscription, string>>;
-  /// Réaffichés après un refus — mais **jamais** les mots de passe : les
+  /// Réaffichés après un refus, mais **jamais** les mots de passe : les
   /// remettre dans la réponse les mettrait dans le cache du navigateur.
   values?: { firstname: string; lastname: string; email: string };
 };
