@@ -96,8 +96,7 @@ export function LoginForm({ next }: { next?: string | undefined }) {
 
           Le lien, lui, est exigé nommément par US-COMPTE-CONNECTER
           §Accessibilité AA (WCAG 2.4.6) et il est l'unique entrée du parcours
-          de réinitialisation. La page arrive avec T-V3-05 - d'ici là le lien
-          mène à un 404, même précédent que la mention RGPD de T-V3-02. */}
+          de réinitialisation (T-V3-05). */}
       <div className="flex justify-end">
         <Link
           href="/mot-de-passe-oublie"

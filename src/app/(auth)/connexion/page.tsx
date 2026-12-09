@@ -22,9 +22,10 @@ export default async function ConnexionPage({
   searchParams: Promise<{
     next?: string | string[];
     compte?: string | string[];
+    "mot-de-passe"?: string | string[];
   }>;
 }) {
-  const { next, compte } = await searchParams;
+  const { next, compte, "mot-de-passe": motDePasse } = await searchParams;
 
   // Un paramètre répété (`?next=a&next=b`) arrive en tableau. On ne devine pas
   // lequel comptait : aucun des deux.
@@ -34,6 +35,7 @@ export default async function ConnexionPage({
     <ConnexionView
       next={destination ?? undefined}
       activated={compte === "active"}
+      passwordReset={motDePasse === "modifie"}
     />
   );
 }

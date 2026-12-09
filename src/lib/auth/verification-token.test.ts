@@ -19,7 +19,7 @@ import {
 describe("EMAIL_VERIFICATION_TTL_MS", () => {
   it("vaut 24 heures", () => {
     // US-COMPTE-ACTIVER §Cas d'erreur : « token expiré (> 24 h) ». Le reset de
-    // mot de passe, lui, est à 1 h — c'est T-V3-05 qui le portera, et le
+    // mot de passe, lui, est à 1 h (`PASSWORD_RESET_TTL_MS`), et le
     // contraste est délibéré (module-1-utilisateurs.md:341).
     expect(EMAIL_VERIFICATION_TTL_MS).toBe(24 * 60 * 60 * 1000);
   });
@@ -63,7 +63,7 @@ describe("hashVerificationToken", () => {
     expect(hashVerificationToken("un-jeton")).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("est déterministe — c'est ce qui rend la comparaison possible", () => {
+  it("est déterministe : c'est ce qui rend la comparaison possible", () => {
     expect(hashVerificationToken("un-jeton")).toBe(
       hashVerificationToken("un-jeton"),
     );

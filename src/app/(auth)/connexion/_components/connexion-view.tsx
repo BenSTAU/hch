@@ -1,30 +1,40 @@
 import Link from "next/link";
 
+import { PASSWORD_RESET_DONE_MESSAGE } from "@/lib/validations/auth";
 import { AuthSidePanel } from "@/components/features/auth/auth-side-panel";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 
 import { LoginForm } from "./login-form";
 
-/// Coquille de la page de connexion — écran **C6**, vue 2.
+/// Coquille de la page de connexion : écran **C6**, vue 2.
 ///
 /// Ce composant-ci est **synchrone**, donc déroulable sous RTL, et porte tout ce
 /// que les tests de structure observent. La page, elle, doit être asynchrone
-/// pour lire `searchParams` — Next 16 la type `Promise` — et un RSC asynchrone
+/// pour lire `searchParams` (Next 16 la type `Promise`), et un RSC asynchrone
 /// ne se déroule pas sous RTL (ADR-014 : async Server Components → E2E
 /// uniquement).
 ///
 /// Même forme que l'inscription : carte à gauche, panneau vert à droite qui
 /// passe à gauche par `order` à partir de `lg` et disparaît en dessous. Le
-/// formulaire vient en PREMIER dans le document — c'est ce que la personne est
+/// formulaire vient en PREMIER dans le document : c'est ce que la personne est
 /// venue faire, et c'est ce qui donne l'ordre de tabulation et la hiérarchie de
 /// titres (H1 du formulaire avant H2 du panneau).
 export function ConnexionView({
   next,
   activated = false,
+  passwordReset = false,
 }: {
   next?: string | undefined;
   activated?: boolean;
+  /// Retour de `US-COMPTE-MOT-DE-PASSE-OUBLIE` (T-V3-05).
+  passwordReset?: boolean;
 }) {
+  const retour = activated
+    ? "Compte activé, vous pouvez vous connecter."
+    : passwordReset
+      ? `${PASSWORD_RESET_DONE_MESSAGE}.`
+      : "";
+
   return (
     <div className="flex min-h-dvh flex-col lg:flex-row">
       <main className="flex flex-1 flex-col justify-center px-4 py-10 sm:px-8">
@@ -60,14 +70,14 @@ export function ConnexionView({
                 role="status"
                 className="rounded-xl bg-primary-fixed px-3 py-2 text-sm text-accent-foreground empty:hidden"
               >
-                {activated ? "Compte activé, vous pouvez vous connecter." : ""}
+                {retour}
               </p>
 
               <LoginForm next={next} />
             </CardContent>
           </Card>
 
-          {/* Point d'entrée du renvoi d'activation — `US-COMPTE-CONNECTER`
+          {/* Point d'entrée du renvoi d'activation, `US-COMPTE-CONNECTER`
               §Cas d'erreur : « un bouton “Renvoyer un email d'activation” est
               présent en dessous du formulaire ». L'action et le formulaire
               vivent sur l'écran C9 (T-V3-02) ; c'est le chemin pour y aller qui

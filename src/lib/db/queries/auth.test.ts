@@ -2,7 +2,7 @@
 //
 // Helpers métier de l'inscription et de l'activation. CLAUDE.md §Server Actions
 // impose de les séparer de la Server Action : aucun `revalidatePath`, aucun
-// `redirect`, aucun contexte Next — donc testables ici, en isolation.
+// `redirect`, aucun contexte Next, donc testables ici, en isolation.
 //
 // Ce qu'ils portent et qui ne peut pas vivre ailleurs : les trois écritures qui
 // doivent être atomiques. Un `users` créé sans son `auth_providers` est un
@@ -205,7 +205,7 @@ describe("createLocalAccount", () => {
   it("crée le compte inactif, avec le rôle client", async () => {
     // US-COMPTE-CREER §Cas nominal : `roles = ['ROLE_CLIENT']`,
     // `is_active = false`. La colonne a `DEFAULT true` (prisma/schema.prisma:68)
-    // — l'oublier créerait un compte utilisable sans jamais vérifier l'email.
+    // et l'oublier créerait un compte utilisable sans jamais vérifier l'email.
     await createLocalAccount(NOUVEAU);
 
     expect(userCreate).toHaveBeenCalledWith({
@@ -289,7 +289,7 @@ describe("createLocalAccount", () => {
   it("normalise l'email à l'écriture, sans dépendre du schéma d'entrée", async () => {
     // Dette reportée de T-J0-04. Le `.toLowerCase()` de Zod referme le symptôme
     // à la LECTURE ; il ne protège pas d'un doublon écrit par un appelant qui
-    // aurait oublié la transformation — l'index unique de Postgres compare
+    // aurait oublié la transformation : l'index unique de Postgres compare
     // octet par octet, et `Camille@…` n'y est pas `camille@…`.
     //
     // Ce helper est le premier des deux filets ; le CHECK SQL
@@ -419,7 +419,7 @@ describe("activateAccountWithToken", () => {
     // `emailVerifiedAt: null` interdit à un jeton émis AVANT une désactivation
     // administrative de rouvrir le compte ; `deletedAt: null` à un lien de
     // ressusciter une identité pseudonymisée. Sans ces deux clauses, l'update
-    // passerait sur n'importe quel état — c'est le second versant de B1.
+    // passerait sur n'importe quel état : c'est le second versant de B1.
     await activateAccountWithToken({
       tokenId: "token-1",
       userId: "user-1",

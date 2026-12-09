@@ -1,5 +1,6 @@
 import "server-only";
 
+import { writeAuditLog } from "@/lib/audit/log";
 import { normalizeEmail } from "@/lib/auth/email";
 import { db } from "@/lib/db/client";
 
@@ -278,4 +279,190 @@ export async function findUserById(id: string) {
       sessionsRevokedAt: true,
     },
   });
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Réinitialisation du mot de passe - `US-COMPTE-MOT-DE-PASSE-OUBLIE`
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Seconde valeur du même CHECK SQL que `EMAIL_VERIFICATION_PURPOSE`.
+export const PASSWORD_RESET_PURPOSE = "password_reset";
+
+/// Compte éligible à une réinitialisation : actif, non effacé, porteur d'un
+/// mot de passe local. Sans provider local, rien à réinitialiser : en créer un
+/// trancherait le rattachement Google et mot de passe, qui revient à Google
+/// OAuth (ADR-005), pas à cette US (plan validé de T-V3-05, point 5).
+export async function findAccountForPasswordReset(
+  email: string,
+): Promise<{ id: string; firstname: string } | null> {
+  return db.user.findFirst({
+    where: {
+      email,
+      isActive: true,
+      deletedAt: null,
+      authProviders: { some: { provider: "local" } },
+    },
+    select: { id: true, firstname: true },
+  });
+}
+
+/// Une nouvelle demande remplace le lien précédent : deux liens valides pour
+/// un compte feraient deux fenêtres d'une heure au lieu d'une.
+export async function replacePendingPasswordResetToken(input: {
+  userId: string;
+  tokenHash: string;
+  expiresAt: Date;
+}): Promise<void> {
+  await db.$transaction(async (tx) => {
+    await tx.verificationToken.deleteMany({
+      where: {
+        userId: input.userId,
+        purpose: PASSWORD_RESET_PURPOSE,
+        usedAt: null,
+      },
+    });
+
+    await tx.verificationToken.create({
+      data: {
+        userId: input.userId,
+        tokenHash: input.tokenHash,
+        purpose: PASSWORD_RESET_PURPOSE,
+        expiresAt: input.expiresAt,
+      },
+    });
+  });
+}
+
+export type PasswordResetToken = {
+  id: string;
+  userId: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  /// Termes du contexte de la politique (ADR-018 §4), lus sur le compte.
+  /// `null` quand le compte n'est plus éligible depuis l'émission du jeton.
+  account: { email: string; firstname: string; lastname: string } | null;
+};
+
+/// Recherche par hash. Un jeton d'un autre usage est traité comme inexistant :
+/// un lien d'activation ne réinitialise rien.
+export async function findPasswordResetToken(
+  tokenHash: string,
+): Promise<PasswordResetToken | null> {
+  const token = await db.verificationToken.findUnique({
+    where: { tokenHash },
+    select: {
+      id: true,
+      userId: true,
+      purpose: true,
+      expiresAt: true,
+      usedAt: true,
+      user: {
+        select: {
+          email: true,
+          firstname: true,
+          lastname: true,
+          isActive: true,
+          deletedAt: true,
+          authProviders: {
+            where: { provider: "local" },
+            select: { provider: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!token || token.purpose !== PASSWORD_RESET_PURPOSE) return null;
+
+  const { user } = token;
+  const eligible =
+    user.isActive && user.deletedAt === null && user.authProviders.length > 0;
+
+  return {
+    id: token.id,
+    userId: token.userId,
+    expiresAt: token.expiresAt,
+    usedAt: token.usedAt,
+    account: eligible
+      ? {
+          email: user.email,
+          firstname: user.firstname,
+          lastname: user.lastname,
+        }
+      : null,
+  };
+}
+
+/// Levée pour annuler la transaction quand une écriture ne trouve plus sa
+/// ligne : le jeton y est déjà marqué consommé, et seule une levée l'annule.
+class ReinitialisationAnnulee extends Error {}
+
+/// Pose le nouveau mot de passe, en une transaction : jeton consommé, autres
+/// liens effacés, hash remplacé, sessions révoquées (ADR-018 §8), audit.
+///
+/// La garde du jeton revérifie usage, consommation et échéance : la lecture
+/// de l'action précède la transaction, et un jeton consommé ou échu entre les
+/// deux doit perdre ICI. Deux soumissions simultanées passent la lecture ; la
+/// seconde trouve la ligne déjà consommée, `count: 0`.
+///
+/// Rend `false` quand une garde ne retient rien, sans rien écrire. Une panne
+/// de base remonte : ce n'est pas un refus.
+export async function resetPasswordWithToken(input: {
+  tokenId: string;
+  userId: string;
+  passwordHash: string;
+  now: Date;
+}): Promise<boolean> {
+  try {
+    await db.$transaction(async (tx) => {
+      const consomme = await tx.verificationToken.updateMany({
+        where: {
+          id: input.tokenId,
+          userId: input.userId,
+          purpose: PASSWORD_RESET_PURPOSE,
+          usedAt: null,
+          expiresAt: { gt: input.now },
+        },
+        data: { usedAt: input.now },
+      });
+      if (consomme.count === 0) throw new ReinitialisationAnnulee();
+
+      await tx.verificationToken.deleteMany({
+        where: {
+          userId: input.userId,
+          purpose: PASSWORD_RESET_PURPOSE,
+          usedAt: null,
+        },
+      });
+
+      const revoque = await tx.user.updateMany({
+        where: { id: input.userId, isActive: true, deletedAt: null },
+        data: { sessionsRevokedAt: input.now },
+      });
+      if (revoque.count === 0) throw new ReinitialisationAnnulee();
+
+      const remplace = await tx.authProvider.updateMany({
+        where: { userId: input.userId, provider: "local" },
+        data: { passwordHash: input.passwordHash },
+      });
+      if (remplace.count === 0) throw new ReinitialisationAnnulee();
+
+      // Le motif seul, aucun hash : le diff avant/après du dictionnaire
+      // (§audit_logs) n'a pas de sens pour un secret.
+      await writeAuditLog(
+        {
+          entityType: "auth_providers",
+          entityId: input.userId,
+          action: "UPDATE",
+          actorId: input.userId,
+          details: { reason: "password_reset" },
+        },
+        tx,
+      );
+    });
+  } catch (error) {
+    if (error instanceof ReinitialisationAnnulee) return false;
+    throw error;
+  }
+  return true;
 }

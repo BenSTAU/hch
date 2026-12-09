@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import { normalizeEmail } from "@/lib/auth/email";
 import { db } from "@/lib/db/client";
 
 /// Compteur anti-abus, PLAN S4 §11, table `rate_limits`. Deux régimes :
@@ -21,6 +22,10 @@ import { db } from "@/lib/db/client";
 
 export const ACTIVATION_RESEND_LIMIT = 3;
 export const ACTIVATION_RESEND_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/// `US-COMPTE-MOT-DE-PASSE-OUBLIE` : 3 demandes par 24 h et par email.
+export const PASSWORD_RESET_LIMIT = 3;
+export const PASSWORD_RESET_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /// `US-COMPTE-CONNECTER` §Cas d'erreur, amendée le 2026-08-09 : « 5 tentatives
 /// échouées » puis « **pendant 10 minutes fermes** puis compteur remis à zéro ».
@@ -59,6 +64,12 @@ export function activationRateLimitKey(email: string): string {
 
 export function loginRateLimitKey(email: string): string {
   return `login:${email}`;
+}
+
+/// Forme canonique ici et pas seulement dans le schéma de l'appelant : chaque
+/// variante de casse obtiendrait sinon ses trois demandes.
+export function passwordResetRateLimitKey(email: string): string {
+  return `reset:${normalizeEmail(email)}`;
 }
 
 export type RateLimitVerdict =
