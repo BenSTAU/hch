@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 
 import {
-  PASSWORD_RESET_LINK_MESSAGES,
   PASSWORD_RULES_HINT,
   type SetPasswordField,
   type SetPasswordFormState,
+  type SetPasswordLinkRefusal,
 } from "@/lib/validations/auth";
 import { BasculeMotDePasse } from "@/components/features/auth/bascule-mot-de-passe";
 import { Button } from "@/components/ui/button";
@@ -35,8 +35,9 @@ function decritPar(
 }
 
 /// Formulaire partagé « Définir un mot de passe » : la réinitialisation
-/// (T-V3-05) et l'invitation (T-B1-05) y aboutissent, chacune avec sa propre
-/// action. Sans maquette, il reprend la facture de `LoginForm`.
+/// (T-V3-05) et l'invitation (T-B1-05) y aboutissent, chacune avec son action,
+/// ses messages de lien et son recours. Monté ici à son second usage (règle
+/// des deux usages). Sans maquette, il reprend la facture de `LoginForm`.
 ///
 /// Le jeton voyage par un champ caché, seule voie qui survive à l'absence de
 /// JavaScript.
@@ -44,6 +45,8 @@ export function SetPasswordForm({
   action,
   token,
   submitLabel,
+  linkMessages,
+  recours,
 }: {
   action: (
     state: SetPasswordFormState,
@@ -51,6 +54,10 @@ export function SetPasswordForm({
   ) => Promise<SetPasswordFormState>;
   token: string;
   submitLabel: string;
+  /// Les trois refus du lien, dans les mots du parcours.
+  linkMessages: Readonly<Record<SetPasswordLinkRefusal, string>>;
+  /// Ce que la personne peut faire quand le lien ne sert plus.
+  recours: { href: string; libelle: string };
 }) {
   const [state, formAction, isPending] = useActionState(action, ETAT_INITIAL);
   const [visible, setVisible] = useState(false);
@@ -71,18 +78,18 @@ export function SetPasswordForm({
   }, [state]);
 
   // Le lien peut échoir entre l'ouverture de la page et la validation : il
-  // n'y a alors plus rien à saisir, seulement une nouvelle demande à faire.
+  // n'y a alors plus rien à saisir, seulement le recours.
   if (state.outcome) {
     return (
       <div className="flex flex-col gap-4">
         <p role="alert" className="text-sm text-destructive">
-          {PASSWORD_RESET_LINK_MESSAGES[state.outcome]}
+          {linkMessages[state.outcome]}
         </p>
         <Link
-          href="/mot-de-passe-oublie"
+          href={recours.href}
           className="text-sm font-medium text-primary underline underline-offset-4"
         >
-          Refaire une demande
+          {recours.libelle}
         </Link>
       </div>
     );

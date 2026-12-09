@@ -6,9 +6,13 @@ import {
   type PasswordResetLinkRefusal,
 } from "@/lib/validations/auth";
 import { AuthSidePanel } from "@/components/features/auth/auth-side-panel";
+import { SetPasswordForm } from "@/components/features/auth/set-password-form";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 
-import { SetPasswordForm } from "./set-password-form";
+const RECOURS = {
+  href: "/mot-de-passe-oublie",
+  libelle: "Refaire une demande",
+};
 
 const LIEN = "font-medium text-primary underline underline-offset-4";
 
@@ -54,6 +58,8 @@ export function ResetPasswordView({
                   action={resetPasswordFormAction}
                   token={token}
                   submitLabel="Enregistrer le mot de passe"
+                  linkMessages={PASSWORD_RESET_LINK_MESSAGES}
+                  recours={RECOURS}
                 />
               ) : (
                 <div className="flex flex-col gap-4">
@@ -67,11 +73,8 @@ export function ResetPasswordView({
                       ]
                     }
                   </p>
-                  <Link
-                    href="/mot-de-passe-oublie"
-                    className={`text-sm ${LIEN}`}
-                  >
-                    Refaire une demande
+                  <Link href={RECOURS.href} className={`text-sm ${LIEN}`}>
+                    {RECOURS.libelle}
                   </Link>
                 </div>
               )}

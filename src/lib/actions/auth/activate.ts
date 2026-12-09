@@ -17,6 +17,7 @@ import {
 } from "@/lib/db/queries/auth";
 import { sendActivationEmail } from "@/lib/email/activation";
 import { dispatchEmail } from "@/lib/email/dispatch";
+import { sendInvitationEmail } from "@/lib/email/invitation";
 import {
   ACTIVATION_RESEND_LIMIT,
   ACTIVATION_RESEND_WINDOW_MS,
@@ -128,13 +129,26 @@ export const resendActivation = actionClient
 
       // Hors du chemin de réponse : l'aller-retour SMTP ne doit pas se lire au
       // chronomètre. Cf. `src/lib/email/dispatch.ts`.
-      dispatchEmail(`renvoi activation ${email}`, () =>
-        sendActivationEmail({
-          to: email,
-          firstname: compte.firstname,
-          token,
-        }),
-      );
+      //
+      // Un compte invité reçoit l'invitation, pas l'activation : c'est son
+      // recours quand le lien de 24 h a expiré (plan validé de T-B1-05).
+      if (compte.hasLocalPassword) {
+        dispatchEmail(`renvoi activation ${email}`, () =>
+          sendActivationEmail({
+            to: email,
+            firstname: compte.firstname,
+            token,
+          }),
+        );
+      } else {
+        dispatchEmail(`renvoi invitation ${email}`, () =>
+          sendInvitationEmail({
+            to: email,
+            firstname: compte.firstname,
+            token,
+          }),
+        );
+      }
     }
 
     // Réponse identique dans TOUS les cas. Un « trop de tentatives » distinct

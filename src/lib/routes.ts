@@ -66,6 +66,23 @@ export function cheminAdminProduit(id: number): string {
   return `/admin/produits/${String(id)}`;
 }
 
+/// Écran « Utilisateurs » - maquette A2, `US-UTILISATEUR-LISTER` (T-B1-05).
+export const CHEMIN_ADMIN_UTILISATEURS = "/admin/utilisateurs";
+export const CHEMIN_ADMIN_UTILISATEUR_NOUVEAU = "/admin/utilisateurs/nouveau";
+
+/// L'identifiant est un UUID v4 : rien d'énumérable dans l'URL (Constitution
+/// §4.2).
+export function cheminAdminUtilisateur(id: string): string {
+  return `/admin/utilisateurs/${id}`;
+}
+
+/// Filtre de rôle de la liste des utilisateurs.
+export const PARAM_ROLE = "role";
+
+/// Acceptation d'une invitation, écran partagé « Définir un mot de passe ».
+/// Publique : hors des six préfixes du `config.matcher` de `src/proxy.ts`.
+export const CHEMIN_INVITATION = "/invitation";
+
 /// Racine de l'espace « compte ». **Une seule racine par espace** : c'est ce
 /// préfixe que reprendra la fiche client, jamais `/profil`.
 export const CHEMIN_COMPTE = "/mon-compte";

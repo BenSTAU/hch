@@ -17,6 +17,7 @@ import {
 } from "@/lib/db/queries/auth";
 import { sendActivationEmail } from "@/lib/email/activation";
 import { dispatchEmail } from "@/lib/email/dispatch";
+import { sendInvitationEmail } from "@/lib/email/invitation";
 import {
   ACTIVATION_RESEND_LIMIT,
   ACTIVATION_RESEND_WINDOW_MS,
@@ -124,14 +125,30 @@ export const signup = actionClient
         });
         // Le prénom ENREGISTRÉ : l'email part à l'adresse d'un tiers, et son
         // contenu ne doit pas être choisi par qui soumet le formulaire.
-        dispatchEmail(`activation ${email}`, () =>
-          sendActivationEmail({
-            to: email,
-            firstname: compte.firstname,
-            token,
-            next: retour,
-          }),
-        );
+        //
+        // Un compte INVITÉ n'a pas de mot de passe : il reçoit l'invitation,
+        // dont le lien le lui fait choisir. Un lien d'activation l'ouvrirait
+        // sans mot de passe (plan validé de T-B1-05, point 3). Le mot de passe
+        // saisi ici n'est jamais posé : rien ne prouve que son auteur tient la
+        // boîte.
+        if (compte.hasLocalPassword) {
+          dispatchEmail(`activation ${email}`, () =>
+            sendActivationEmail({
+              to: email,
+              firstname: compte.firstname,
+              token,
+              next: retour,
+            }),
+          );
+        } else {
+          dispatchEmail(`invitation ${email}`, () =>
+            sendInvitationEmail({
+              to: email,
+              firstname: compte.firstname,
+              token,
+            }),
+          );
+        }
       }
     }
 

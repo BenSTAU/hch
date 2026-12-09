@@ -225,17 +225,19 @@ describe("inventaire des Server Actions", () => {
   });
 
   it("ne laisse aucune action sur le client nu hors des surfaces anonymes", () => {
-    // `actionClient` sans middleware n'authentifie rien, et chacun de ces six
+    // `actionClient` sans middleware n'authentifie rien, et chacun de ces sept
     // modules doit être postable par un anonyme - c'est leur objet même :
     //
     //   · `login` et `signup`, évidemment ;
     //   · `activate`, atteint depuis un lien d'email, donc sans session ;
     //   · `password-reset` (T-V3-05), pour qui a perdu son mot de passe, et
     //     dont la seconde action part elle aussi d'un lien d'email ;
+    //   · `invitation` (T-B1-05), pour l'invité qui n'a pas encore de mot de
+    //     passe, depuis le lien de son email d'invitation ;
     //   · `verifier-adresse` et `lister-creneaux`, les deux étapes du tunnel
     //     que Constitution §3.2 veut explorables sans compte.
     //
-    // Une septième occurrence serait presque sûrement un oubli de garde, et
+    // Une huitième occurrence serait presque sûrement un oubli de garde, et
     // c'est exactement ce que ce test attrape.
     const nues = Object.entries(inventaire())
       .filter(([, clients]) => clients.includes("actionClient"))
@@ -244,6 +246,7 @@ describe("inventaire des Server Actions", () => {
     expect(nues.sort()).toEqual([
       "adresses/verifier-adresse.ts",
       "auth/activate.ts",
+      "auth/invitation.ts",
       "auth/login.ts",
       "auth/password-reset.ts",
       "auth/signup.ts",

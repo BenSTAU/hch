@@ -86,7 +86,7 @@ describe("inviterUtilisateurAction, garde de rôle", () => {
       }),
     );
 
-    await expect(inviterUtilisateurAction({})).rejects.toThrow(
+    await expect(inviterUtilisateurAction({} as never)).rejects.toThrow(
       "NEXT_HTTP_ERROR_FALLBACK;403",
     );
     expect(inviterUtilisateur).not.toHaveBeenCalled();

@@ -48,6 +48,7 @@ describe("NAV_ADMIN, les entrées livrées", () => {
     expect(NAV_ADMIN.map((entree) => entree.libelle)).toEqual([
       "Forfaits",
       "Produits",
+      "Utilisateurs",
       "Paramètres",
     ]);
   });

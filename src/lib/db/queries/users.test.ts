@@ -526,8 +526,9 @@ describe("pseudonymiserCompte - ce qui est écrit", () => {
 
     // 🐛 Sans ce verrou, deux administrateurs qui se suppriment simultanément
     // se comptent mutuellement comme vivants et passent tous les deux : il n'en
-    // reste aucun, l'état est irrécupérable par l'interface, et aucun trigger
-    // ne rattrape (le double filet de PLAN S2 §5 appartient à V1).
+    // reste aucun, l'état est irrécupérable par l'interface. Le trigger de
+    // PLAN S2 §5.2 (T-B1-05) est un second filet, pas une raison d'ôter le
+    // premier.
     const [gabarit] = queryRaw.mock.calls[0] as [string];
     expect(gabarit).toMatch(/FOR UPDATE/);
     expect(gabarit).toMatch(/ROLE_ADMIN/);

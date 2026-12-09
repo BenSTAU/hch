@@ -88,6 +88,7 @@ beforeEach(() => {
   findAccountForSignup.mockResolvedValue(null);
   consumeRateLimit.mockResolvedValue({ allowed: true });
   sendActivationEmail.mockResolvedValue(undefined);
+  sendInvitationEmail.mockResolvedValue(undefined);
 });
 
 describe("activateAccount — cas nominal", () => {

@@ -174,6 +174,7 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       emailVerifiedAt: null,
+      authProviders: [{ provider: "local" }],
     });
 
     const compte = await findAccountForSignup("camille@example.test");
@@ -187,6 +188,7 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       emailVerifiedAt: null,
+      authProviders: [{ provider: "local" }],
     });
 
     const compte = await findAccountForSignup("camille@example.test");
@@ -203,6 +205,7 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       emailVerifiedAt: MAINTENANT,
+      authProviders: [{ provider: "local" }],
     });
     const ferme = await findAccountForSignup("camille@example.test");
 
@@ -211,6 +214,7 @@ describe("findAccountForSignup", () => {
       firstname: "Alix",
       isActive: false,
       emailVerifiedAt: null,
+      authProviders: [{ provider: "local" }],
     });
     const jamaisActive = await findAccountForSignup("alix@example.test");
 

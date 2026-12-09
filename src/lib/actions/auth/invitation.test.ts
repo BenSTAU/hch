@@ -113,7 +113,7 @@ describe("acceptInvitation : états du jeton", () => {
 
 describe("acceptInvitation : politique du mot de passe (ADR-018)", () => {
   it("refuse un mot de passe courant sans consommer le jeton", async () => {
-    expect((await accepter("motdepasse123"))?.data).toEqual({
+    expect((await accepter("123456789012"))?.data).toEqual({
       policy: "common",
     });
     expect(acceptInvitationWithToken).not.toHaveBeenCalled();
@@ -173,8 +173,8 @@ describe("acceptInvitationFormAction", () => {
       {},
       formulaire({
         token: JETON,
-        password: "motdepasse123",
-        passwordConfirmation: "motdepasse123",
+        password: "123456789012",
+        passwordConfirmation: "123456789012",
       }),
     );
 

@@ -104,6 +104,7 @@ beforeEach(() => {
   findAccountForSignup.mockResolvedValue(null);
   createLocalAccount.mockResolvedValue({ userId: "user-1" });
   sendActivationEmail.mockResolvedValue(undefined);
+  sendInvitationEmail.mockResolvedValue(undefined);
   consumeRateLimit.mockResolvedValue({ allowed: true });
 });
 

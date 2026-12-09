@@ -3,6 +3,7 @@ import "server-only";
 import { writeAuditLog } from "@/lib/audit/log";
 import { normalizeEmail } from "@/lib/auth/email";
 import { db } from "@/lib/db/client";
+import { isPrismaError, PRISMA_UNIQUE_VIOLATION } from "@/lib/db/prisma-error";
 
 /// Lecture pour la connexion locale. Charge le provider `local` avec
 /// l'utilisateur : sans lui, vérifier le mot de passe demanderait un second
@@ -62,6 +63,11 @@ export type SignupAccountState = {
   /// [[mcd-dictionnaire]] a consolidés en v2, et l'historique de
   /// `verification_tokens` ne couvre pas les comptes 100 % OAuth Google.
   hasCompletedEmailVerification: boolean;
+  /// Le compte a un mot de passe local. Faux pour un compte **invité** par un
+  /// administrateur (T-B1-05) qui n'a pas encore choisi le sien : un renvoi
+  /// lui adresse l'invitation, jamais un lien d'activation, qui ouvrirait le
+  /// compte sans mot de passe.
+  hasLocalPassword: boolean;
 };
 
 /// Lecture préalable à l'inscription.
@@ -82,6 +88,10 @@ export async function findAccountForSignup(
       firstname: true,
       isActive: true,
       emailVerifiedAt: true,
+      authProviders: {
+        where: { provider: "local" },
+        select: { provider: true },
+      },
     },
   });
 
@@ -92,6 +102,7 @@ export async function findAccountForSignup(
     firstname: user.firstname,
     isActive: user.isActive,
     hasCompletedEmailVerification: user.emailVerifiedAt !== null,
+    hasLocalPassword: user.authProviders.length > 0,
   };
 }
 
@@ -169,12 +180,19 @@ export async function createLocalAccount(input: {
 /// `usedAt: null` dans le filtre de suppression : les jetons DÉJÀ consommés sont
 /// la trace de l'activation, et le discriminant du renvoi. Les effacer rendrait
 /// un compte activé indéfiniment éligible au renvoi.
+///
+/// **Sous verrou consultatif par compte**, comme la réinitialisation (constat
+/// B1 de T-V3-05, report de T-B1-05) : sans lui, deux réémissions simultanées
+/// laissent chacune leur lien en READ COMMITTED.
 export async function replacePendingEmailVerificationToken(input: {
   userId: string;
   tokenHash: string;
   expiresAt: Date;
 }): Promise<void> {
+  const cle = `email-verification:${input.userId}`;
   await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${cle}, 0))`;
+
     await tx.verificationToken.deleteMany({
       where: {
         userId: input.userId,
@@ -200,6 +218,11 @@ export async function replacePendingEmailVerificationToken(input: {
 /// Un jeton d'un autre usage est traité comme inexistant. Un `password_reset` ne
 /// doit pas activer un compte : les deux TTL diffèrent (1 h contre 24 h) et les
 /// deux parcours n'ont pas le même niveau de preuve.
+///
+/// Le jeton d'un compte **sans mot de passe local** l'est aussi : c'est un
+/// lien d'invitation (même usage `email_verification`, T-B1-05), et
+/// l'activation ouvrirait le compte sans mot de passe. Il ne se consomme que
+/// par `/invitation`.
 export async function findEmailVerificationToken(tokenHash: string): Promise<{
   id: string;
   userId: string;
@@ -214,10 +237,19 @@ export async function findEmailVerificationToken(tokenHash: string): Promise<{
       purpose: true,
       expiresAt: true,
       usedAt: true,
+      user: {
+        select: {
+          authProviders: {
+            where: { provider: "local" },
+            select: { provider: true },
+          },
+        },
+      },
     },
   });
 
   if (!token || token.purpose !== EMAIL_VERIFICATION_PURPOSE) return null;
+  if (token.user.authProviders.length === 0) return null;
 
   return {
     id: token.id,
@@ -241,7 +273,9 @@ export async function findEmailVerificationToken(tokenHash: string): Promise<{
 /// Le second `where` porte la même logique côté compte : `emailVerifiedAt: null`
 /// interdit à un jeton émis AVANT une désactivation administrative de rouvrir le
 /// compte, et `deletedAt: null` à un lien de ressusciter une identité
-/// pseudonymisée. Sans eux, l'update passerait sur n'importe quel état.
+/// pseudonymisée. Sans eux, l'update passerait sur n'importe quel état. Le
+/// filtre sur le provider local est le second filet de
+/// `findEmailVerificationToken` : un invité ne s'active que par l'invitation.
 ///
 /// **Lève P2025** quand rien n'a matché : course perdue, ou compte devenu
 /// inéligible. Comme pour `createLocalAccount`, ce module ne décide pas du
@@ -259,7 +293,12 @@ export async function activateAccountWithToken(input: {
     });
 
     await tx.user.update({
-      where: { id: input.userId, emailVerifiedAt: null, deletedAt: null },
+      where: {
+        id: input.userId,
+        emailVerifiedAt: null,
+        deletedAt: null,
+        authProviders: { some: { provider: "local" } },
+      },
       data: { isActive: true, emailVerifiedAt: input.now },
     });
   });
@@ -469,6 +508,148 @@ export async function resetPasswordWithToken(input: {
     });
   } catch (error) {
     if (error instanceof ReinitialisationAnnulee) return false;
+    throw error;
+  }
+  return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Invitation - `US-UTILISATEUR-AJOUTER` (T-B1-05)
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Même forme que le jeton de réinitialisation : l'écran partagé « Définir un
+/// mot de passe » lit l'un comme l'autre.
+export type InvitationToken = PasswordResetToken;
+
+/// Recherche par hash. Un jeton d'invitation est un `email_verification`
+/// (SPEC, dictionnaire) dont le compte est un **invité** : inactif, jamais
+/// vérifié, non effacé, sans mot de passe local. Le lien d'activation d'une
+/// inscription n'en est pas un : il poserait un second mot de passe sans la
+/// preuve du premier.
+export async function findInvitationToken(
+  tokenHash: string,
+): Promise<InvitationToken | null> {
+  const token = await db.verificationToken.findUnique({
+    where: { tokenHash },
+    select: {
+      id: true,
+      userId: true,
+      purpose: true,
+      expiresAt: true,
+      usedAt: true,
+      user: {
+        select: {
+          email: true,
+          firstname: true,
+          lastname: true,
+          isActive: true,
+          deletedAt: true,
+          emailVerifiedAt: true,
+          authProviders: {
+            where: { provider: "local" },
+            select: { provider: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!token || token.purpose !== EMAIL_VERIFICATION_PURPOSE) return null;
+
+  const { user } = token;
+  const invite =
+    !user.isActive &&
+    user.deletedAt === null &&
+    user.emailVerifiedAt === null &&
+    user.authProviders.length === 0;
+
+  return {
+    id: token.id,
+    userId: token.userId,
+    expiresAt: token.expiresAt,
+    usedAt: token.usedAt,
+    account: invite
+      ? {
+          email: user.email,
+          firstname: user.firstname,
+          lastname: user.lastname,
+        }
+      : null,
+  };
+}
+
+/// Levée pour annuler la transaction quand une garde ne retient rien.
+class InvitationAnnulee extends Error {}
+
+/// Accepte l'invitation, en une transaction : jeton consommé sous garde,
+/// autres liens du compte effacés, compte activé et vérifié, mot de passe
+/// local posé. Aucun audit, comme l'activation : Constitution §4.2 borne le
+/// journal, et l'invitation est déjà tracée à sa création.
+///
+/// Chaque garde revérifie ce que l'action a lu avant la transaction. De deux
+/// soumissions simultanées du même lien, la seconde trouve le jeton consommé ;
+/// un compte désactivé, effacé ou doté d'un mot de passe entre-temps ne passe
+/// pas le `where` du compte. Rend `false` sans rien écrire ; une panne de base
+/// remonte.
+export async function acceptInvitationWithToken(input: {
+  tokenId: string;
+  userId: string;
+  passwordHash: string;
+  now: Date;
+}): Promise<boolean> {
+  try {
+    await db.$transaction(async (tx) => {
+      const consomme = await tx.verificationToken.updateMany({
+        where: {
+          id: input.tokenId,
+          userId: input.userId,
+          purpose: EMAIL_VERIFICATION_PURPOSE,
+          usedAt: null,
+          expiresAt: { gt: input.now },
+        },
+        data: { usedAt: input.now },
+      });
+      if (consomme.count === 0) throw new InvitationAnnulee();
+
+      await tx.verificationToken.deleteMany({
+        where: {
+          userId: input.userId,
+          purpose: EMAIL_VERIFICATION_PURPOSE,
+          usedAt: null,
+        },
+      });
+
+      const active = await tx.user.updateMany({
+        where: {
+          id: input.userId,
+          isActive: false,
+          deletedAt: null,
+          emailVerifiedAt: null,
+          authProviders: { none: { provider: "local" } },
+        },
+        data: { isActive: true, emailVerifiedAt: input.now },
+      });
+      if (active.count === 0) throw new InvitationAnnulee();
+
+      try {
+        await tx.authProvider.create({
+          data: {
+            userId: input.userId,
+            provider: "local",
+            passwordHash: input.passwordHash,
+          },
+        });
+      } catch (error) {
+        // `UNIQUE (user_id, provider)` : un provider posé entre la garde du
+        // compte et cette écriture. Course perdue, pas une panne.
+        if (isPrismaError(error, PRISMA_UNIQUE_VIOLATION)) {
+          throw new InvitationAnnulee();
+        }
+        throw error;
+      }
+    });
+  } catch (error) {
+    if (error instanceof InvitationAnnulee) return false;
     throw error;
   }
   return true;
