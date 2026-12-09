@@ -38,10 +38,13 @@ const {
   ACTIVATION_RESEND_WINDOW_MS,
   LOGIN_FAILURE_LIMIT,
   LOGIN_LOCKOUT_MS,
+  PASSWORD_RESET_LIMIT,
+  PASSWORD_RESET_WINDOW_MS,
   activationRateLimitKey,
   clearRateLimit,
   consumeRateLimit,
   loginRateLimitKey,
+  passwordResetRateLimitKey,
   peekLoginLockout,
   recordRateLimitAttempt,
 } = await import("./rate-limit");
@@ -80,6 +83,25 @@ describe("seuils", () => {
     // un identifiant menteur.
     expect(LOGIN_FAILURE_LIMIT).toBe(5);
     expect(LOGIN_LOCKOUT_MS).toBe(10 * 60 * 1000);
+  });
+
+  it("plafonne les demandes de réinitialisation à 3 par 24 h", () => {
+    // US-COMPTE-MOT-DE-PASSE-OUBLIE et PLAN S4 §11.1 : 3 / 24 h, fenêtre
+    // glissante, clé `reset:<email>`.
+    expect(PASSWORD_RESET_LIMIT).toBe(3);
+    expect(PASSWORD_RESET_WINDOW_MS).toBe(24 * 60 * 60 * 1000);
+    expect(passwordResetRateLimitKey("client@example.test")).toBe(
+      "reset:client@example.test",
+    );
+  });
+
+  it("ramène la clé de réinitialisation à la forme canonique de l'email", () => {
+    // Sans quoi chaque variante de casse ou d'espace obtiendrait ses trois
+    // demandes : « Client@Example.test » et « client@example.test » désignent
+    // la même boîte, donc le même plafond.
+    expect(passwordResetRateLimitKey("  Client@Example.TEST ")).toBe(
+      "reset:client@example.test",
+    );
   });
 
   it("donne à la connexion un préfixe distinct de l'activation", () => {
@@ -310,6 +332,10 @@ describe("cloisonnement des usages", () => {
       expect(loginRateLimitKey(valeur)).not.toBe(
         activationRateLimitKey(valeur),
       );
+      const reset = passwordResetRateLimitKey(valeur);
+      expect(reset.startsWith("reset:")).toBe(true);
+      expect(reset.startsWith("login:")).toBe(false);
+      expect(reset.startsWith("activation:")).toBe(false);
       expect(loginRateLimitKey(valeur).startsWith("activation:")).toBe(false);
       expect(activationRateLimitKey(valeur).startsWith("login:")).toBe(false);
     }

@@ -76,9 +76,55 @@ export function passwordLength(value: string): number {
   return [...value.normalize("NFC")].length;
 }
 
-/// Messages de la liste noire, rendus par l'action d'inscription : la liste
-/// elle-même vit côté serveur (`src/lib/auth/password-policy.ts`). Un refus dit
-/// pourquoi (ADR-018 §4).
+/// Règles annoncées AVANT la soumission et associées au champ : WCAG 3.3.2 (AA),
+/// exigé par `US-COMPTE-CREER` et `US-COMPTE-MOT-DE-PASSE-OUBLIE`
+/// §Accessibilité. Libellé écrit au plan de T-B1-04 (ADR-018 §4).
+export const PASSWORD_RULES_HINT =
+  "De 12 à 128 caractères. Évitez les mots de passe courants et votre nom.";
+
+/// Le mot de passe d'un compte, à la création comme à la réinitialisation.
+const newPasswordField = z
+  .string()
+  .refine(
+    (valeur) => passwordLength(valeur) >= PASSWORD_MIN_LENGTH,
+    `Mot de passe : ${PASSWORD_MIN_LENGTH} caractères minimum`,
+  )
+  .refine(
+    (valeur) => passwordLength(valeur) <= PASSWORD_MAX_LENGTH,
+    `Mot de passe : ${PASSWORD_MAX_LENGTH} caractères maximum`,
+  );
+
+/// Comparées sur leur forme NFC : deux claviers peuvent composer le même
+/// accent autrement, sans différence pour l'utilisateur. `path` explicite :
+/// sans lui l'erreur flotte au niveau du formulaire, et aucun champ ne peut la
+/// porter par `aria-describedby` (WCAG 3.3.1 AA).
+function confirmationIdentique(data: {
+  password: string;
+  passwordConfirmation: string;
+}): boolean {
+  return (
+    data.password.normalize("NFC") ===
+    data.passwordConfirmation.normalize("NFC")
+  );
+}
+
+const CONFIRMATION_DIFFERENTE = {
+  message: "Les mots de passe ne correspondent pas",
+  path: ["passwordConfirmation"],
+};
+
+/// Le jeton est du `base64url` de 32 octets, soit 43 caractères. Le borner ici
+/// évite une requête en base par lien malformé, et coupe court à une charge de
+/// plusieurs mégaoctets dans la query string.
+const tokenField = z
+  .string()
+  .min(1, "Lien invalide")
+  .max(64, "Lien invalide")
+  .regex(/^[A-Za-z0-9_-]+$/, "Lien invalide");
+
+/// Messages de la liste noire, rendus par les actions d'inscription et de
+/// réinitialisation : la liste elle-même vit côté serveur
+/// (`src/lib/auth/password-policy.ts`). Un refus dit pourquoi (ADR-018 §4).
 export const PASSWORD_POLICY_MESSAGES = {
   common:
     "Ce mot de passe fait partie des plus courants : choisissez-en un autre",
@@ -117,16 +163,7 @@ export const signupSchema = z
       .email("Email invalide")
       .max(180, "Email invalide")
       .toLowerCase(),
-    password: z
-      .string()
-      .refine(
-        (valeur) => passwordLength(valeur) >= PASSWORD_MIN_LENGTH,
-        `Mot de passe : ${PASSWORD_MIN_LENGTH} caractères minimum`,
-      )
-      .refine(
-        (valeur) => passwordLength(valeur) <= PASSWORD_MAX_LENGTH,
-        `Mot de passe : ${PASSWORD_MAX_LENGTH} caractères maximum`,
-      ),
+    password: newPasswordField,
     passwordConfirmation: z.string().min(1, REQUIS),
     /// Optionnel, et il le reste : `/inscription` ne le demande pas, seul le
     /// bloc « Vos coordonnées » du récapitulatif (C5) le collecte. Le rendre
@@ -151,31 +188,12 @@ export const signupSchema = z
     /// valide.
     next: z.string().optional(),
   })
-  // `path` explicite : sans lui l'erreur flotte au niveau du formulaire, et
-  // aucun champ ne peut la porter par `aria-describedby` (WCAG 3.3.1 AA).
-  // Comparées sur leur forme NFC : deux claviers peuvent composer le même
-  // accent autrement, sans différence pour l'utilisateur.
-  .refine(
-    (data) =>
-      data.password.normalize("NFC") ===
-      data.passwordConfirmation.normalize("NFC"),
-    {
-      message: "Les mots de passe ne correspondent pas",
-      path: ["passwordConfirmation"],
-    },
-  );
+  .refine(confirmationIdentique, CONFIRMATION_DIFFERENTE);
 
 export type SignupInput = z.infer<typeof signupSchema>;
 
-/// Le jeton est du `base64url` de 32 octets, soit 43 caractères. Le borner ici
-/// évite une requête en base par lien malformé, et coupe court à une charge de
-/// plusieurs mégaoctets dans la query string.
 export const activationSchema = z.object({
-  token: z
-    .string()
-    .min(1, "Lien invalide")
-    .max(64, "Lien invalide")
-    .regex(/^[A-Za-z0-9_-]+$/, "Lien invalide"),
+  token: tokenField,
   /// Destination de retour, voyagée depuis l'inscription au travers du lien
   /// d'email. Même traitement que partout ailleurs : `safeNextPath` arbitre,
   /// pas le schéma, sinon un `next` malformé casserait une activation valide.
@@ -189,3 +207,46 @@ export const resendActivationSchema = z.object({
     .email("Email invalide")
     .toLowerCase(),
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// Mot de passe oublié - `US-COMPTE-MOT-DE-PASSE-OUBLIE`
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Réponse **volontairement unique** à la demande : email inconnu, compte
+/// inactif, demande au-delà du plafond (Constitution §4.2).
+export const PASSWORD_RESET_ACKNOWLEDGED_MESSAGE =
+  "Si un compte existe pour cet email, un lien de réinitialisation vient d'être envoyé";
+
+/// Les trois refus du lien, repris de la SPEC sans son tiret cadratin.
+export const PASSWORD_RESET_LINK_MESSAGES = {
+  expired: "Lien expiré : refaites une demande de réinitialisation",
+  already_used:
+    "Ce lien a déjà été utilisé : connectez-vous ou refaites une demande",
+  invalid: "Lien invalide",
+} as const;
+
+export type PasswordResetLinkRefusal =
+  keyof typeof PASSWORD_RESET_LINK_MESSAGES;
+
+export const PASSWORD_RESET_DONE_MESSAGE =
+  "Mot de passe mis à jour : connectez-vous avec vos nouveaux identifiants";
+
+export const forgotPasswordSchema = resendActivationSchema;
+
+export const resetPasswordSchema = z
+  .object({
+    token: tokenField,
+    password: newPasswordField,
+    passwordConfirmation: z.string().min(1, REQUIS),
+  })
+  .refine(confirmationIdentique, CONFIRMATION_DIFFERENTE);
+
+export type SetPasswordField = "password" | "passwordConfirmation";
+
+/// État du formulaire partagé « Définir un mot de passe », que la
+/// réinitialisation et l'invitation (T-B1-05) alimentent toutes deux.
+export type SetPasswordFormState = {
+  outcome?: PasswordResetLinkRefusal;
+  error?: string;
+  fieldErrors?: Partial<Record<SetPasswordField, string>>;
+};

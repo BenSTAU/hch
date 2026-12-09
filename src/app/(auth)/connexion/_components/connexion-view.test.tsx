@@ -109,6 +109,27 @@ describe("ConnexionView - retours d'un autre parcours", () => {
     render(<ConnexionView />);
 
     expect(screen.queryByText(/Compte activé/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Mot de passe mis à jour/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("annonce la réinitialisation réussie, dans la même région de statut", () => {
+    // `US-COMPTE-MOT-DE-PASSE-OUBLIE` §Cas nominal : « je suis redirigé vers
+    // `US-COMPTE-CONNECTER` avec message “Mot de passe mis à jour,
+    // connectez-vous avec vos nouveaux identifiants” ».
+    render(<ConnexionView passwordReset />);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Mot de passe mis à jour : connectez-vous avec vos nouveaux identifiants",
+    );
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+  });
+
+  it("ne présente aucune violation axe au retour de réinitialisation", async () => {
+    const { container } = render(<ConnexionView passwordReset />);
+
+    await expect(axe(container)).resolves.toHaveNoViolations();
   });
 });
 

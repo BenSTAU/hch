@@ -11,14 +11,16 @@ import { createHash, randomBytes } from "node:crypto";
 /// entropie contre une attaque hors ligne. 32 octets aléatoires ne se devinent
 /// pas, et le coût se paierait à chaque clic sur un lien.
 
-/// 24 h — `US-COMPTE-ACTIVER` §Cas d'erreur. Le reset de mot de passe est à 1 h
-/// (T-V3-05) : le contraste est délibéré, la surface d'attaque d'un reset est
-/// plus large que celle d'une activation initiale.
+/// 24 h - `US-COMPTE-ACTIVER` §Cas d'erreur.
 export const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+
+/// 1 h - `US-COMPTE-MOT-DE-PASSE-OUBLIE`. Le contraste avec l'activation est
+/// délibéré : la surface d'attaque d'un reset est plus large.
+export const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
 
 /// `base64url` et non `base64` : le jeton voyage dans une query string, où un
 /// `+`, un `/` ou un `=` se fait ré-encoder par le client de messagerie ou le
-/// navigateur — et le hash ne correspond alors plus à rien.
+/// navigateur, et le hash ne correspond alors plus à rien.
 export function generateVerificationToken(): {
   token: string;
   tokenHash: string;
@@ -33,4 +35,22 @@ export function hashVerificationToken(token: string): string {
 
 export function verificationTokenExpiry(now: Date = new Date()): Date {
   return new Date(now.getTime() + EMAIL_VERIFICATION_TTL_MS);
+}
+
+export function passwordResetTokenExpiry(now: Date = new Date()): Date {
+  return new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+}
+
+export type VerificationTokenState = "valid" | "expired" | "already_used";
+
+/// La consommation AVANT l'échéance : « déjà utilisé, connectez-vous » sert
+/// mieux que « refaites une demande » quelqu'un qui a déjà abouti. Frontière
+/// incluse, `expires_at` est une échéance et non une durée de grâce.
+export function verificationTokenState(
+  token: { usedAt: Date | null; expiresAt: Date },
+  now: Date,
+): VerificationTokenState {
+  if (token.usedAt !== null) return "already_used";
+  if (token.expiresAt.getTime() <= now.getTime()) return "expired";
+  return "valid";
 }
