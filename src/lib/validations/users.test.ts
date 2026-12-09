@@ -9,6 +9,8 @@ import {
   activiteUtilisateurSchema,
   inviterUtilisateurSchema,
   lireListeUtilisateurs,
+  lireTriClients,
+  modifierClientSchema,
   modifierUtilisateurSchema,
 } from "./users";
 
@@ -193,5 +195,95 @@ describe("lireListeUtilisateurs", () => {
     const lu = lireListeUtilisateurs({ q: `  ${"a".repeat(500)}  ` });
     expect(lu.recherche.length).toBeLessThanOrEqual(180);
     expect(lu.recherche.startsWith("a")).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Filtre « Clients » et fiche client - `US-CLIENT-LISTER`, `US-CLIENT-MODIFIER`
+// (T-B1-06).
+// ─────────────────────────────────────────────────────────────────────────
+
+describe("modifierClientSchema", () => {
+  const FICHE = {
+    id: UUID,
+    version: "jeton",
+    firstname: "Inès",
+    lastname: "Garnier",
+    phone: "06 12 34 56 78",
+  };
+
+  it("normalise le téléphone au format de l'inscription", () => {
+    expect(modifierClientSchema.parse(FICHE).phone).toBe("+33612345678");
+  });
+
+  it("vide le téléphone en NULL", () => {
+    expect(modifierClientSchema.parse({ ...FICHE, phone: "  " }).phone).toBe(
+      null,
+    );
+  });
+
+  it("rend les messages de l'inscription", () => {
+    // `US-CLIENT-MODIFIER` §Cas d'erreur : « les mêmes messages qu'à
+    // l'inscription ».
+    const resultat = modifierClientSchema.safeParse({
+      ...FICHE,
+      firstname: " ",
+      phone: "12",
+    });
+    expect(messages(resultat)).toEqual([
+      "Ce champ est requis",
+      "Téléphone invalide (exemple : 06 12 34 56 78)",
+    ]);
+  });
+
+  it("ne transporte ni les rôles, ni l'email, ni le statut", () => {
+    // La fiche client ne modifie « ni l'email ni les rôles » (§Contexte) :
+    // l'interdit tient au schéma, pas à l'absence des cases à l'écran.
+    const analyse = modifierClientSchema.parse({
+      ...FICHE,
+      roles: ["ROLE_ADMIN"],
+      email: "autre@exemple.fr",
+      isActive: false,
+    });
+    expect(Object.keys(analyse).sort()).toEqual([
+      "firstname",
+      "id",
+      "lastname",
+      "phone",
+      "version",
+    ]);
+  });
+
+  it("refuse un identifiant qui n'est pas un UUID", () => {
+    expect(modifierClientSchema.safeParse({ ...FICHE, id: "1" }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe("lireTriClients", () => {
+  it("trie par nom croissant par défaut", () => {
+    expect(lireTriClients({})).toEqual({ tri: "nom", sens: "asc" });
+  });
+
+  it("lit les deux tris de la SPEC dans les deux sens", () => {
+    expect(lireTriClients({ tri: "inscription", sens: "desc" })).toEqual({
+      tri: "inscription",
+      sens: "desc",
+    });
+    expect(lireTriClients({ tri: "nom", sens: "desc" })).toEqual({
+      tri: "nom",
+      sens: "desc",
+    });
+  });
+
+  it("retombe au défaut sur un tri ou un sens inconnu", () => {
+    // Un tri inconnu passé à Prisma serait une injection de clé (patron,
+    // pièce « Tri de colonne »).
+    expect(lireTriClients({ tri: "email", sens: "haut" })).toEqual({
+      tri: "nom",
+      sens: "asc",
+    });
+    expect(lireTriClients({ tri: "__proto__" }).tri).toBe("nom");
   });
 });

@@ -26,6 +26,7 @@ import {
   formatPrixEuros,
   multiplierEuros,
   sommeEuros,
+  formatDateJour,
 } from "./format";
 
 describe("formatPrixEuros", () => {
@@ -277,5 +278,21 @@ describe("formatDureeCumulee", () => {
     // exigences differentes - ce test le fige.
     expect(formatDuree(90)).toMatch(/^90\smin$/u);
     expect(formatDureeCumulee(90)).toMatch(/^1\sh\s30$/u);
+  });
+});
+
+describe("formatDateJour", () => {
+  it("rend le jour, le mois en toutes lettres et l'année", () => {
+    // Date d'inscription du filtre « Clients » (T-B1-06).
+    expect(formatDateJour(new Date("2025-03-12T09:30:00.000Z"))).toBe(
+      "12 mars 2025",
+    );
+  });
+
+  it("lit le jour dans le fuseau d'exploitation, pas en UTC", () => {
+    // 23 h 30 UTC le 12 mars, c'est déjà le 13 à Lyon.
+    expect(formatDateJour(new Date("2025-03-12T23:30:00.000Z"))).toBe(
+      "13 mars 2025",
+    );
   });
 });

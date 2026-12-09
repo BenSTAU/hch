@@ -180,6 +180,8 @@ describe("inventaire des Server Actions", () => {
       "users/inviter-utilisateur.ts": ["adminActionClient"],
       // Catalogue de libellés, pas une action.
       "users/messages.ts": [],
+      // La fiche client (T-B1-06), admin only : prénom, nom, téléphone.
+      "users/modifier-client.ts": ["adminActionClient"],
       "users/modifier-utilisateur.ts": ["adminActionClient"],
       // Helper d'invalidation, synchrone, hors `"use server"`.
       "users/revalidation.ts": [],
