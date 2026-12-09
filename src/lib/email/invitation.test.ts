@@ -93,7 +93,10 @@ describe("sendInvitationEmail", () => {
 
   it("n'écrit ni tiret cadratin ni demi-cadratin", async () => {
     const email = await envoyer();
-    // Échappés : le dépôt ne porte aucun tiret cadratin, même dans un test.
-    expect(`${email.subject}${email.text}${email.html}`).not.toMatch(/[–—]/);
+    // Par leurs points de code : le dépôt ne porte aucun tiret cadratin, même
+    // dans un test, et le lint réécrit un échappement de regex en littéral.
+    const tirets = String.fromCodePoint(0x2013, 0x2014);
+    const texte = `${email.subject}${email.text}${email.html}`;
+    expect([...texte].filter((car) => tirets.includes(car))).toEqual([]);
   });
 });
