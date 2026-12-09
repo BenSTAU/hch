@@ -172,6 +172,43 @@ describe("SetPasswordForm : soumission", () => {
     });
   });
 
+  it("garde le jeton pour la seconde tentative après un refus de politique", async () => {
+    // `US-COMPTE-MOT-DE-PASSE-OUBLIE` §Cas d'erreur : « le jeton n'est pas
+    // consommé, je peux corriger et revalider ». Un jeton perdu par le
+    // formulaire entre les deux soumissions rendrait cette promesse fausse,
+    // en « Lien invalide » sur un lien parfaitement bon.
+    action.mockResolvedValueOnce({
+      error: "Vérifiez les champs du formulaire.",
+      fieldErrors: {
+        password:
+          "Ce mot de passe fait partie des plus courants : choisissez-en un autre",
+      },
+    });
+    const user = userEvent.setup();
+    rendre();
+
+    await soumettre(user, "123456789012");
+    await waitFor(() => {
+      expect(action).toHaveBeenCalledTimes(1);
+    });
+
+    // Les deux champs gardent la saisie refusée, ce qui permet de la
+    // corriger : on les vide avant de retaper.
+    await user.clear(screen.getByLabelText("Mot de passe", { exact: true }));
+    await user.clear(screen.getByLabelText("Confirmer le mot de passe"));
+    await soumettre(user, "une-autre-phrase-de-passe");
+
+    await waitFor(() => {
+      expect(action).toHaveBeenCalledTimes(2);
+    });
+    const seconde = action.mock.calls[1]![1];
+    expect(seconde.get("token")).toBe(JETON);
+    expect(seconde.get("password")).toBe("une-autre-phrase-de-passe");
+    expect(seconde.get("passwordConfirmation")).toBe(
+      "une-autre-phrase-de-passe",
+    );
+  });
+
   it("dit l'état du lien quand l'action le refuse, et propose une nouvelle demande", async () => {
     // Le lien peut échoir entre l'ouverture de la page et la validation.
     action.mockResolvedValue({ outcome: "expired" });
