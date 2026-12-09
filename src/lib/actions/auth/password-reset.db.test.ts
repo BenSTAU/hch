@@ -136,6 +136,31 @@ describe("requestPasswordReset contre PostgreSQL", () => {
     ).toBe(1);
   });
 
+  it("ne laisse qu'un lien vivant sous des remplacements simultanés", async () => {
+    // Constat B1 de l'agent testeur : en READ COMMITTED, une transaction ne
+    // voit pas le jeton non commité d'une autre, n'efface rien et insère le
+    // sien. Par l'action, le verrou du quota espace les appels et la course
+    // ne se montre pas ; elle se montre en appelant le remplacement de front.
+    const { id } = await creerCompte();
+
+    await Promise.all(
+      Array.from({ length: 5 }, () => {
+        const { tokenHash } = generateVerificationToken();
+        return replacePendingPasswordResetToken({
+          userId: id,
+          tokenHash,
+          expiresAt: new Date(Date.now() + UNE_HEURE),
+        });
+      }),
+    );
+
+    expect(
+      await db.verificationToken.count({
+        where: { userId: id, purpose: "password_reset", usedAt: null },
+      }),
+    ).toBe(1);
+  });
+
   it("compte les variantes de casse sur le même plafond", async () => {
     const { email } = await creerCompte();
     const variantes = [email.toUpperCase(), ` ${email} `, email, email];

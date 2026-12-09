@@ -552,3 +552,36 @@ describe("resetPasswordFormAction", () => {
     erreur.mockRestore();
   });
 });
+
+describe("resetPasswordFormAction : repli de validation", () => {
+  // Constat B2 de l'agent testeur : quand aucun message ne s'extrait des
+  // champs (forme d'erreur de next-safe-action qui change à une montée de
+  // version, erreur portée au niveau du formulaire), le repli rendait
+  // « Lien invalide » et le formulaire retirait un lien parfaitement bon.
+  it("ne déclare pas le lien invalide sur une erreur qui ne porte pas sur le jeton", async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/safe-action", () => ({
+      actionClient: {
+        inputSchema: () => ({
+          action: () => async () => ({
+            validationErrors: { _errors: ["Formulaire illisible"] },
+          }),
+        }),
+      },
+    }));
+    const isole = await import("./password-reset");
+
+    const etat = await isole.resetPasswordFormAction(
+      {},
+      formulaire({
+        token: JETON,
+        password: MOT_DE_PASSE,
+        passwordConfirmation: MOT_DE_PASSE,
+      }),
+    );
+
+    expect(etat.outcome).toBeUndefined();
+    expect(etat.error).toBe("Vérifiez les champs du formulaire.");
+    vi.doUnmock("@/lib/safe-action");
+  });
+});
