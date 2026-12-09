@@ -132,7 +132,28 @@ export const PASSWORD_POLICY_MESSAGES = {
     "Le mot de passe ne doit contenir ni votre nom, ni votre prénom, ni votre adresse email, ni le nom du service",
 } as const;
 
-const REQUIS = "Ce champ est requis";
+export const REQUIS = "Ce champ est requis";
+
+/// Prénom et nom, bornés à `VARCHAR(100)`. Partagés par l'inscription et les
+/// fiches d'administration : `US-CLIENT-MODIFIER` exige « les mêmes messages
+/// qu'à l'inscription ».
+export const nomField = z.string().trim().min(1, REQUIS).max(100, REQUIS);
+
+/// Email de compte, normalisé en minuscules comme l'index unique l'exige.
+export const emailCompteField = z
+  .string()
+  .min(1, REQUIS)
+  .email("Email invalide")
+  .max(180, "Email invalide")
+  .toLowerCase();
+
+export const TELEPHONE_INVALIDE =
+  "Téléphone invalide (exemple : 06 12 34 56 78)";
+
+/// `+33612345678`, seule forme que le CHECK SQL de `users.phone` accepte.
+export function telephoneE164Valide(valeur: string): boolean {
+  return /^\+[1-9][0-9]{7,14}$/.test(valeur);
+}
 
 /// Largeurs alignées sur les colonnes de `prisma/schema.prisma`. Sans bornes
 /// ici, le refus viendrait de Postgres, donc après le hachage et pendant
@@ -155,14 +176,9 @@ export function normaliserTelephoneFr(valeur: string): string | undefined {
 
 export const signupSchema = z
   .object({
-    firstname: z.string().trim().min(1, REQUIS).max(100, REQUIS),
-    lastname: z.string().trim().min(1, REQUIS).max(100, REQUIS),
-    email: z
-      .string()
-      .min(1, REQUIS)
-      .email("Email invalide")
-      .max(180, "Email invalide")
-      .toLowerCase(),
+    firstname: nomField,
+    lastname: nomField,
+    email: emailCompteField,
     password: newPasswordField,
     passwordConfirmation: z.string().min(1, REQUIS),
     /// Optionnel, et il le reste : `/inscription` ne le demande pas, seul le
@@ -177,8 +193,8 @@ export const signupSchema = z
       .trim()
       .transform(normaliserTelephoneFr)
       .refine(
-        (valeur) => valeur === undefined || /^\+[1-9][0-9]{7,14}$/.test(valeur),
-        "Téléphone invalide (exemple : 06 12 34 56 78)",
+        (valeur) => valeur === undefined || telephoneE164Valide(valeur),
+        TELEPHONE_INVALIDE,
       )
       .optional(),
     /// Destination de retour après activation, posée par le tunnel de
@@ -228,11 +244,26 @@ export const PASSWORD_RESET_LINK_MESSAGES = {
 export type PasswordResetLinkRefusal =
   keyof typeof PASSWORD_RESET_LINK_MESSAGES;
 
+/// Les trois refus d'un lien « Définir un mot de passe », quel que soit le
+/// parcours qui l'a émis.
+export type SetPasswordLinkRefusal = PasswordResetLinkRefusal;
+
+/// Variante d'invitation (`US-UTILISATEUR-AJOUTER`, T-B1-05). L'invité n'a
+/// rien à « redemander » sur la réinitialisation : son recours est le renvoi
+/// d'activation, qui lui renvoie l'invitation.
+export const INVITATION_LINK_MESSAGES = {
+  expired: "Lien expiré : demandez un nouveau lien d'activation",
+  already_used: "Ce lien a déjà été utilisé : connectez-vous",
+  invalid: "Lien invalide",
+} as const satisfies Record<SetPasswordLinkRefusal, string>;
+
 export const PASSWORD_RESET_DONE_MESSAGE =
   "Mot de passe mis à jour : connectez-vous avec vos nouveaux identifiants";
 
 export const forgotPasswordSchema = resendActivationSchema;
 
+/// Le formulaire « Définir un mot de passe », pour ses deux parcours :
+/// réinitialisation (T-V3-05) et invitation (T-B1-05).
 export const resetPasswordSchema = z
   .object({
     token: tokenField,
@@ -246,7 +277,7 @@ export type SetPasswordField = "password" | "passwordConfirmation";
 /// État du formulaire partagé « Définir un mot de passe », que la
 /// réinitialisation et l'invitation (T-B1-05) alimentent toutes deux.
 export type SetPasswordFormState = {
-  outcome?: PasswordResetLinkRefusal;
+  outcome?: SetPasswordLinkRefusal;
   error?: string;
   fieldErrors?: Partial<Record<SetPasswordField, string>>;
 };

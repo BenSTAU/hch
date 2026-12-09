@@ -79,6 +79,7 @@ function compte(overrides: Record<string, unknown> = {}) {
     firstname: "Camille",
     isActive: false,
     hasCompletedEmailVerification: false,
+    hasLocalPassword: true,
     ...overrides,
   };
 }

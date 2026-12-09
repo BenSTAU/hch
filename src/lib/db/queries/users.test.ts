@@ -15,6 +15,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const userFindUnique = vi.fn();
 const userUpdate = vi.fn();
 const userCount = vi.fn();
+const userFindFirst = vi.fn();
+const userUpdateMany = vi.fn();
+const userCreate = vi.fn();
+const verificationTokenCreate = vi.fn();
+const interventionCount = vi.fn();
 const authProviderDeleteMany = vi.fn();
 const verificationTokenDeleteMany = vi.fn();
 const addressUpdateMany = vi.fn();
@@ -53,13 +58,18 @@ function creerTx() {
       findUnique: (args: unknown) => userFindUnique(args),
       update: (args: unknown) => userUpdate(args),
       count: (args: unknown) => userCount(args),
+      findFirst: (args: unknown) => userFindFirst(args),
+      updateMany: (args: unknown) => userUpdateMany(args),
+      create: (args: unknown) => userCreate(args),
     },
     authProvider: {
       deleteMany: (args: unknown) => authProviderDeleteMany(args),
     },
     verificationToken: {
       deleteMany: (args: unknown) => verificationTokenDeleteMany(args),
+      create: (args: unknown) => verificationTokenCreate(args),
     },
+    intervention: { count: (args: unknown) => interventionCount(args) },
     address: { updateMany: (args: unknown) => addressUpdateMany(args) },
     cycle: { updateMany: (args: unknown) => cycleUpdateMany(args) },
     rateLimit: { deleteMany: (args: unknown) => rateLimitDeleteMany(args) },
@@ -91,6 +101,13 @@ const transaction = vi.fn(async (rappel: (client: FauxTx) => unknown) => {
   }
 });
 
+/// Le client HORS transaction. Espions distincts de ceux du client
+/// transactionnel : un `expect(userCount).not.toHaveBeenCalled()` qui
+/// compterait aussi les lectures de liste ne prouverait plus rien.
+const dbUserCount = vi.fn();
+const dbUserFindMany = vi.fn();
+const dbUserFindFirst = vi.fn();
+
 vi.mock("@/lib/db/client", () => ({
   db: {
     $transaction: (rappel: (client: FauxTx) => unknown) => transaction(rappel),
@@ -98,6 +115,12 @@ vi.mock("@/lib/db/client", () => ({
     // de la transaction, et le test doit pouvoir le constater.
     authProvider: {
       findUnique: (args: unknown) => authProviderFindUnique(args),
+    },
+    // La liste et la fiche lisent hors transaction : ce sont des lectures.
+    user: {
+      count: (args: unknown) => dbUserCount(args),
+      findMany: (args: unknown) => dbUserFindMany(args),
+      findFirst: (args: unknown) => dbUserFindFirst(args),
     },
   },
 }));
@@ -108,6 +131,13 @@ vi.mock("@/lib/auth/password", () => ({
 }));
 
 const {
+  changerActiviteUtilisateur,
+  inviterUtilisateur,
+  lireUtilisateurAdmin,
+  listUtilisateursAdmin,
+  modifierUtilisateur,
+  TAILLE_PAGE_UTILISATEURS,
+  versUtilisateurAdmin,
   pseudonymiserCompte,
   emailPseudonyme,
   MARQUE_PSEUDONYME,
@@ -512,8 +542,9 @@ describe("pseudonymiserCompte - ce qui est écrit", () => {
 
     // 🐛 Sans ce verrou, deux administrateurs qui se suppriment simultanément
     // se comptent mutuellement comme vivants et passent tous les deux : il n'en
-    // reste aucun, l'état est irrécupérable par l'interface, et aucun trigger
-    // ne rattrape (le double filet de PLAN S2 §5 appartient à V1).
+    // reste aucun, l'état est irrécupérable par l'interface. Le trigger de
+    // PLAN S2 §5.2 (T-B1-05) est un second filet, pas une raison d'ôter le
+    // premier.
     const [gabarit] = queryRaw.mock.calls[0] as [string];
     expect(gabarit).toMatch(/FOR UPDATE/);
     expect(gabarit).toMatch(/ROLE_ADMIN/);
@@ -530,5 +561,908 @@ describe("pseudonymiserCompte - ce qui est écrit", () => {
     // elles seules : le faire payer à tous les clients transformerait un
     // parcours self-service en file d'attente.
     expect(queryRaw).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Écran « Utilisateurs » (T-B1-05) : invitation, modification, activité.
+//
+// Ce que ce bloc éprouve : les gardes décident DANS la transaction, avant
+// toute écriture, et un refus n'écrit rien ; le verrou des administrateurs
+// précède le compte des remplaçants. L'effet du verrou sous vraie
+// concurrence, lui, est prouvé contre PostgreSQL (`users.db.test.ts`).
+// ─────────────────────────────────────────────────────────────────────────
+
+const ADMIN_ACTEUR = "22222222-2222-4222-8222-222222222222";
+const CIBLE = "33333333-3333-4333-8333-333333333333";
+const VERIFIE = new Date("2026-08-01T08:00:00.000Z");
+
+type LigneCompte = {
+  id: string;
+  email: string;
+  firstname: string;
+  lastname: string;
+  phone: string | null;
+  roles: string[];
+  isActive: boolean;
+  emailVerifiedAt: Date | null;
+};
+
+function ligne(surcharge: Partial<LigneCompte> = {}): LigneCompte {
+  return {
+    id: CIBLE,
+    email: "ines.garnier@exemple.fr",
+    firstname: "Inès",
+    lastname: "Garnier",
+    phone: "+33612345678",
+    roles: ["ROLE_TECH"],
+    isActive: true,
+    emailVerifiedAt: VERIFIE,
+    ...surcharge,
+  };
+}
+
+function fiche(compte: LigneCompte) {
+  const { version } = versUtilisateurAdmin(compte);
+  return {
+    id: compte.id,
+    version,
+    firstname: compte.firstname,
+    lastname: compte.lastname,
+    phone: compte.phone,
+    roles: [...compte.roles].sort() as (
+      "ROLE_ADMIN" | "ROLE_TECH" | "ROLE_CLIENT"
+    )[],
+  };
+}
+
+/// Toutes les écritures possibles d'une fiche de compte.
+function ecritures(): number {
+  return (
+    userUpdateMany.mock.calls.length +
+    userUpdate.mock.calls.length +
+    auditCreate.mock.calls.length
+  );
+}
+
+describe("versUtilisateurAdmin - le statut et le jeton", () => {
+  it("lit trois statuts sur deux colonnes", () => {
+    expect(versUtilisateurAdmin(ligne()).statut).toBe("actif");
+    expect(versUtilisateurAdmin(ligne({ isActive: false })).statut).toBe(
+      "desactive",
+    );
+    expect(
+      versUtilisateurAdmin(ligne({ isActive: false, emailVerifiedAt: null }))
+        .statut,
+    ).toBe("en_attente");
+  });
+
+  it("donne le même jeton quel que soit l'ordre des rôles", () => {
+    const a = versUtilisateurAdmin(
+      ligne({ roles: ["ROLE_TECH", "ROLE_ADMIN"] }),
+    );
+    const b = versUtilisateurAdmin(
+      ligne({ roles: ["ROLE_ADMIN", "ROLE_TECH"] }),
+    );
+    expect(a.version).toBe(b.version);
+  });
+
+  it("périme le jeton quand l'invité active son compte", () => {
+    // Un administrateur qui a ouvert la fiche « en attente » ne doit pas
+    // enregistrer par-dessus un compte devenu actif entre-temps.
+    const attente = ligne({ isActive: false, emailVerifiedAt: null });
+    const active = ligne({ isActive: true, emailVerifiedAt: VERIFIE });
+    expect(versUtilisateurAdmin(attente).version).not.toBe(
+      versUtilisateurAdmin(active).version,
+    );
+  });
+});
+
+describe("inviterUtilisateur", () => {
+  const CHAMPS = {
+    firstname: "Inès",
+    lastname: "Garnier",
+    email: "Ines.Garnier@Exemple.fr",
+    roles: ["ROLE_TECH" as const],
+  };
+  const JETON = {
+    tokenHash: "a".repeat(64),
+    expiresAt: new Date("2026-12-10T10:00:00.000Z"),
+  };
+
+  beforeEach(() => {
+    userCreate.mockResolvedValue({
+      id: CIBLE,
+      email: "ines.garnier@exemple.fr",
+      firstname: "Inès",
+    });
+    verificationTokenCreate.mockResolvedValue({ id: "jeton" });
+  });
+
+  it("crée un compte inactif, son jeton d'activation et l'audit, ensemble", async () => {
+    const resultat = await inviterUtilisateur(CHAMPS, ADMIN_ACTEUR, JETON);
+
+    expect(resultat).toEqual({
+      ok: true,
+      id: CIBLE,
+      email: "ines.garnier@exemple.fr",
+      firstname: "Inès",
+    });
+    expect(transaction).toHaveBeenCalledTimes(1);
+
+    const creation = userCreate.mock.calls[0]?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(creation.data).toMatchObject({
+      email: "ines.garnier@exemple.fr",
+      firstname: "Inès",
+      lastname: "Garnier",
+      roles: ["ROLE_TECH"],
+      // `DEFAULT true` sur la colonne : l'omettre ouvrirait un compte sans mot
+      // de passe.
+      isActive: false,
+    });
+    expect(creation.data).not.toHaveProperty("emailVerifiedAt");
+
+    expect(verificationTokenCreate).toHaveBeenCalledWith({
+      data: {
+        userId: CIBLE,
+        tokenHash: JETON.tokenHash,
+        purpose: "email_verification",
+        expiresAt: JETON.expiresAt,
+      },
+    });
+
+    const audit = auditCreate.mock.calls[0]?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(audit.data).toMatchObject({
+      entityType: "users",
+      entityId: CIBLE,
+      action: "CREATE",
+      actorId: ADMIN_ACTEUR,
+    });
+    expect(commits).toEqual(["commit"]);
+  });
+
+  it("ne crée aucun provider local : c'est l'invité qui choisira", async () => {
+    await inviterUtilisateur(CHAMPS, ADMIN_ACTEUR, JETON);
+    expect(modelesTouches).not.toContain("authProvider");
+  });
+
+  it("traduit l'email déjà pris en refus, sans jeton ni audit", async () => {
+    userCreate.mockRejectedValueOnce({ code: "P2002" });
+
+    const resultat = await inviterUtilisateur(CHAMPS, ADMIN_ACTEUR, JETON);
+
+    expect(resultat).toEqual({ ok: false, reason: "email_pris" });
+    expect(verificationTokenCreate).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("laisse remonter une panne qui n'est pas une collision d'email", async () => {
+    userCreate.mockRejectedValueOnce(new Error("connexion perdue"));
+    await expect(
+      inviterUtilisateur(CHAMPS, ADMIN_ACTEUR, JETON),
+    ).rejects.toThrow("connexion perdue");
+  });
+
+  it("ne traduit pas en « email pris » une collision levée par le jeton", async () => {
+    // La traduction enveloppe la SEULE écriture du compte (patron, règle 5).
+    verificationTokenCreate.mockRejectedValueOnce({ code: "P2002" });
+    await expect(
+      inviterUtilisateur(CHAMPS, ADMIN_ACTEUR, JETON),
+    ).rejects.toMatchObject({ code: "P2002" });
+  });
+});
+
+describe("modifierUtilisateur - ce qui empêche d'écrire", () => {
+  beforeEach(() => {
+    userFindFirst.mockResolvedValue(ligne());
+    userUpdateMany.mockResolvedValue({ count: 1 });
+    interventionCount.mockResolvedValue(0);
+  });
+
+  it("refuse une fiche introuvable ou effacée", async () => {
+    userFindFirst.mockResolvedValue(null);
+    const resultat = await modifierUtilisateur(fiche(ligne()), ADMIN_ACTEUR);
+    expect(resultat).toEqual({ ok: false, reason: "introuvable" });
+    expect(userFindFirst.mock.calls[0]?.[0]).toMatchObject({
+      where: { id: CIBLE, deletedAt: null },
+    });
+  });
+
+  it("refuse une fiche ouverte sur une version périmée", async () => {
+    const resultat = await modifierUtilisateur(
+      { ...fiche(ligne()), version: "autre-version", firstname: "Ines" },
+      ADMIN_ACTEUR,
+    );
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("n'écrit rien quand rien n'a changé", async () => {
+    const resultat = await modifierUtilisateur(fiche(ligne()), ADMIN_ACTEUR);
+    expect(resultat).toMatchObject({ ok: true, changements: [] });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse à un administrateur de se retirer son propre rôle admin", async () => {
+    const moi = ligne({ id: ADMIN_ACTEUR, roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(moi);
+
+    const resultat = await modifierUtilisateur(
+      { ...fiche(moi), roles: ["ROLE_CLIENT"] },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "soi_admin" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse de retirer le rôle au dernier administrateur actif", async () => {
+    const admin = ligne({ roles: ["ROLE_ADMIN", "ROLE_TECH"] });
+    userFindFirst.mockResolvedValue(admin);
+    userCount.mockResolvedValue(0);
+
+    const resultat = await modifierUtilisateur(
+      { ...fiche(admin), roles: ["ROLE_TECH"] },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "dernier_admin" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("verrouille les administrateurs AVANT de compter les remplaçants", async () => {
+    const admin = ligne({ roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(admin);
+    const ordre: string[] = [];
+    queryRaw.mockImplementation((sql: string) => {
+      ordre.push(sql.includes("FOR UPDATE") ? "verrou" : "autre");
+      return Promise.resolve([]);
+    });
+    userCount.mockImplementation(() => {
+      ordre.push("compte");
+      return Promise.resolve(1);
+    });
+
+    await modifierUtilisateur(
+      { ...fiche(admin), roles: ["ROLE_CLIENT"] },
+      ADMIN_ACTEUR,
+    );
+
+    expect(ordre.slice(0, 2)).toEqual(["verrou", "compte"]);
+    const sql = String(queryRaw.mock.calls[0]?.[0]);
+    // Le même ordre que le trigger : sans lui, deux transactions qui prennent
+    // les mêmes verrous dans deux ordres s'interbloquent.
+    expect(sql).toMatch(/ORDER BY "id"/);
+    expect(userCount.mock.calls[0]?.[0]).toMatchObject({
+      where: {
+        id: { not: CIBLE },
+        roles: { has: "ROLE_ADMIN" },
+        isActive: true,
+        deletedAt: null,
+      },
+    });
+  });
+
+  it("laisse retirer le rôle quand un autre administrateur actif reste", async () => {
+    const admin = ligne({ roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(admin);
+    userCount.mockResolvedValue(1);
+
+    const resultat = await modifierUtilisateur(
+      { ...fiche(admin), roles: ["ROLE_CLIENT"] },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toMatchObject({ ok: true, changements: ["roles"] });
+  });
+
+  it("ne compte pas les remplaçants pour un administrateur déjà désactivé", async () => {
+    // Il n'est pas « actif » : lui retirer le rôle ne change pas le nombre
+    // d'administrateurs actifs.
+    const admin = ligne({ roles: ["ROLE_ADMIN"], isActive: false });
+    userFindFirst.mockResolvedValue(admin);
+
+    const resultat = await modifierUtilisateur(
+      { ...fiche(admin), roles: ["ROLE_CLIENT"] },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toMatchObject({ ok: true });
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("refuse de retirer le rôle technicien tant que des rendez-vous l'attendent", async () => {
+    interventionCount.mockResolvedValue(3);
+
+    const resultat = await modifierUtilisateur(
+      { ...fiche(ligne()), roles: ["ROLE_CLIENT"] },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "rendez_vous", nombre: 3 });
+    expect(interventionCount.mock.calls[0]?.[0]).toEqual({
+      where: { techId: CIBLE, status: { in: ["PLANNED", "IN_PROGRESS"] } },
+    });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("ne compte pas les rendez-vous quand le rôle technicien reste", async () => {
+    await modifierUtilisateur(
+      { ...fiche(ligne()), firstname: "Ines" },
+      ADMIN_ACTEUR,
+    );
+    expect(interventionCount).not.toHaveBeenCalled();
+  });
+
+  it("refuse quand la ligne a bougé entre la lecture et l'écriture", async () => {
+    userUpdateMany.mockResolvedValue({ count: 0 });
+
+    const resultat = await modifierUtilisateur(
+      { ...fiche(ligne()), firstname: "Ines" },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("modifierUtilisateur - ce qui est écrit", () => {
+  beforeEach(() => {
+    userFindFirst.mockResolvedValue(ligne());
+    userUpdateMany.mockResolvedValue({ count: 1 });
+    interventionCount.mockResolvedValue(0);
+  });
+
+  it("n'écrit que les champs modifiés, sous garde des valeurs lues", async () => {
+    await modifierUtilisateur(
+      { ...fiche(ligne()), phone: null, roles: ["ROLE_CLIENT", "ROLE_TECH"] },
+      ADMIN_ACTEUR,
+    );
+
+    const appel = userUpdateMany.mock.calls[0]?.[0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    expect(appel.data).toEqual({
+      phone: null,
+      roles: ["ROLE_CLIENT", "ROLE_TECH"],
+    });
+    expect(appel.where).toMatchObject({
+      id: CIBLE,
+      deletedAt: null,
+      firstname: "Inès",
+      lastname: "Garnier",
+      phone: "+33612345678",
+      roles: { equals: ["ROLE_TECH"] },
+      isActive: true,
+    });
+    // Jamais l'email, quoi qu'il arrive.
+    expect(appel.data).not.toHaveProperty("email");
+  });
+
+  it("trace l'avant et l'après des seuls champs modifiés, rôles compris", async () => {
+    await modifierUtilisateur(
+      { ...fiche(ligne()), roles: ["ROLE_ADMIN", "ROLE_TECH"] },
+      ADMIN_ACTEUR,
+    );
+
+    const audit = auditCreate.mock.calls[0]?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(audit.data).toMatchObject({
+      entityType: "users",
+      entityId: CIBLE,
+      action: "UPDATE",
+      actorId: ADMIN_ACTEUR,
+      details: {
+        roles: { before: ["ROLE_TECH"], after: ["ROLE_ADMIN", "ROLE_TECH"] },
+      },
+    });
+    expect(Object.keys(audit.data["details"] as object)).toEqual(["roles"]);
+    expect(commits).toEqual(["commit"]);
+  });
+});
+
+describe("changerActiviteUtilisateur", () => {
+  const MAINTENANT_ACTIVITE = new Date("2026-12-09T10:00:00.000Z");
+
+  function demande(compte: LigneCompte, actif: boolean) {
+    return {
+      id: compte.id,
+      version: versUtilisateurAdmin(compte).version,
+      actif,
+    };
+  }
+
+  beforeEach(() => {
+    userFindFirst.mockResolvedValue(ligne());
+    userUpdateMany.mockResolvedValue({ count: 1 });
+    interventionCount.mockResolvedValue(0);
+  });
+
+  it("refuse de se désactiver soi-même", async () => {
+    const moi = ligne({ id: ADMIN_ACTEUR, roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(moi);
+
+    const resultat = await changerActiviteUtilisateur(
+      demande(moi, false),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "soi_meme" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse de désactiver le dernier administrateur actif, sous verrou", async () => {
+    const admin = ligne({ roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(admin);
+    userCount.mockResolvedValue(0);
+
+    const resultat = await changerActiviteUtilisateur(
+      demande(admin, false),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "dernier_admin" });
+    expect(String(queryRaw.mock.calls[0]?.[0])).toMatch(/FOR UPDATE/);
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse un compte attendu à des rendez-vous, comme client ou technicien", async () => {
+    interventionCount.mockResolvedValue(2);
+
+    const resultat = await changerActiviteUtilisateur(
+      demande(ligne(), false),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "rendez_vous", nombre: 2 });
+    expect(interventionCount.mock.calls[0]?.[0]).toEqual({
+      where: {
+        OR: [{ clientId: CIBLE }, { techId: CIBLE }],
+        status: { in: ["PLANNED", "IN_PROGRESS"] },
+      },
+    });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("désactive, coupe les sessions ouvertes, et trace le passage", async () => {
+    const resultat = await changerActiviteUtilisateur(
+      demande(ligne(), false),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toMatchObject({ ok: true, change: true });
+    const appel = userUpdateMany.mock.calls[0]?.[0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    // `sessions_revoked_at` : sans lui, une réactivation ressusciterait les
+    // jetons émis avant la désactivation (plan validé, point 5).
+    expect(appel.data).toEqual({
+      isActive: false,
+      sessionsRevokedAt: MAINTENANT_ACTIVITE,
+    });
+    expect(appel.where).toMatchObject({
+      id: CIBLE,
+      deletedAt: null,
+      isActive: true,
+    });
+    const audit = auditCreate.mock.calls[0]?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(audit.data).toMatchObject({
+      action: "UPDATE",
+      entityType: "users",
+      details: { isActive: { before: true, after: false } },
+    });
+  });
+
+  it("réactive un compte désactivé sans toucher aux sessions", async () => {
+    const ferme = ligne({ isActive: false });
+    userFindFirst.mockResolvedValue(ferme);
+
+    const resultat = await changerActiviteUtilisateur(
+      demande(ferme, true),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toMatchObject({ ok: true, change: true });
+    const appel = userUpdateMany.mock.calls[0]?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(appel.data).toEqual({ isActive: true });
+    // Réactiver ne retire rien : aucune garde à franchir.
+    expect(interventionCount).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("refuse de « réactiver » un compte jamais activé par son titulaire", async () => {
+    // Ce serait ouvrir un compte invité sans mot de passe, en contournant
+    // l'invitation.
+    const attente = ligne({ isActive: false, emailVerifiedAt: null });
+    userFindFirst.mockResolvedValue(attente);
+
+    const resultat = await changerActiviteUtilisateur(
+      demande(attente, true),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "en_attente" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("n'écrit rien quand l'état demandé est déjà celui du compte", async () => {
+    const resultat = await changerActiviteUtilisateur(
+      demande(ligne(), true),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toMatchObject({ ok: true, change: false });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse une version périmée", async () => {
+    const resultat = await changerActiviteUtilisateur(
+      { id: CIBLE, version: "ancienne", actif: false },
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse quand la ligne a bougé entre la lecture et l'écriture", async () => {
+    userUpdateMany.mockResolvedValue({ count: 0 });
+    const resultat = await changerActiviteUtilisateur(
+      demande(ligne(), false),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("désactive un administrateur quand un autre administrateur actif reste", async () => {
+    // La contrepartie du refus : la garde ne doit pas bloquer tout le monde.
+    const admin = ligne({ roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(admin);
+    userCount.mockResolvedValue(1);
+
+    const resultat = await changerActiviteUtilisateur(
+      demande(admin, false),
+      ADMIN_ACTEUR,
+      MAINTENANT_ACTIVITE,
+    );
+
+    expect(resultat).toMatchObject({ ok: true, change: true });
+    expect(userUpdateMany.mock.calls[0]?.[0]).toMatchObject({
+      data: { isActive: false, sessionsRevokedAt: MAINTENANT_ACTIVITE },
+    });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Ajouts de l'agent testeur (ADR-020 §3 : jetons d'invitation, rôles, garde
+// du dernier administrateur).
+//
+// Deux manques constatés : la **liste** (`listUtilisateursAdmin`) et la
+// **lecture de fiche** n'avaient aucun test co-localisé - elles lisent hors
+// transaction, et le faux client n'exposait pas `db.user` ; et les gardes
+// « soi-même » n'étaient éprouvées qu'avec un identifiant de charge utile
+// ÉGAL à celui lu en base, ce qui ne distingue pas les deux lectures
+// possibles de « soi ».
+// ─────────────────────────────────────────────────────────────────────────
+
+describe("listUtilisateursAdmin - ce que la liste montre", () => {
+  beforeEach(() => {
+    dbUserCount.mockResolvedValue(0);
+    dbUserFindMany.mockResolvedValue([]);
+  });
+
+  function where(): Record<string, unknown> {
+    const appel = dbUserFindMany.mock.calls[0]?.[0] as {
+      where: Record<string, unknown>;
+    };
+    return appel.where;
+  }
+
+  it("écarte les comptes effacés, et compte sur la liste filtrée", async () => {
+    // `US-UTILISATEUR-LISTER` : « les comptes non effacés ». Un compte
+    // pseudonymisé a exercé son droit à l'oubli ; le faire réapparaître dans
+    // un écran d'administration annulerait l'effacement à l'écran.
+    dbUserCount.mockResolvedValue(3);
+    dbUserFindMany.mockResolvedValue([ligne()]);
+
+    await listUtilisateursAdmin({ page: 1, role: "tous", recherche: "" });
+
+    expect(where()).toMatchObject({ deletedAt: null });
+    // Le total se compte avec le MÊME prédicat que la page : deux prédicats
+    // différents donneraient une pagination qui ne mène nulle part.
+    expect(dbUserCount.mock.calls[0]?.[0]).toEqual({ where: where() });
+  });
+
+  it("ne filtre sur aucun rôle pour « tous », et sur le bon pour les trois autres", async () => {
+    await listUtilisateursAdmin({ page: 1, role: "tous", recherche: "" });
+    expect(where()).not.toHaveProperty("roles");
+
+    for (const [filtre, role] of [
+      ["clients", "ROLE_CLIENT"],
+      ["techniciens", "ROLE_TECH"],
+      ["administrateurs", "ROLE_ADMIN"],
+    ] as const) {
+      dbUserFindMany.mockClear();
+      await listUtilisateursAdmin({ page: 1, role: filtre, recherche: "" });
+      // `has` et non `equals` : `users.roles` est un tableau et un compte
+      // cumule les rôles - le filtre « administrateurs » doit montrer
+      // l'administrateur qui est aussi client, cas du seed.
+      expect(where()).toMatchObject({ roles: { has: role } });
+    }
+  });
+
+  it("exige chaque mot cherché dans le prénom, le nom ou l'email", async () => {
+    await listUtilisateursAdmin({
+      page: 1,
+      role: "tous",
+      recherche: "  Inès   Garnier ",
+    });
+
+    expect(where()["AND"]).toEqual([
+      {
+        OR: [
+          { firstname: { contains: "Inès", mode: "insensitive" } },
+          { lastname: { contains: "Inès", mode: "insensitive" } },
+          { email: { contains: "Inès", mode: "insensitive" } },
+        ],
+      },
+      {
+        OR: [
+          { firstname: { contains: "Garnier", mode: "insensitive" } },
+          { lastname: { contains: "Garnier", mode: "insensitive" } },
+          { email: { contains: "Garnier", mode: "insensitive" } },
+        ],
+      },
+    ]);
+  });
+
+  it("ramène une page hors bornes dans les bornes, sans sauter la liste", async () => {
+    // Une page 99 demandée à la main (ou un filtre qui réduit la liste après
+    // coup) ne doit pas rendre une page vide avec un total non nul : l'écran
+    // afficherait « Aucun compte » alors qu'il y en a.
+    dbUserCount.mockResolvedValue(12);
+
+    const page = await listUtilisateursAdmin({
+      page: 99,
+      role: "tous",
+      recherche: "",
+    });
+
+    expect(page).toMatchObject({ page: 2, pages: 2, total: 12 });
+    expect(dbUserFindMany.mock.calls[0]?.[0]).toMatchObject({
+      skip: TAILLE_PAGE_UTILISATEURS,
+      take: TAILLE_PAGE_UTILISATEURS,
+      orderBy: [{ lastname: "asc" }, { firstname: "asc" }, { id: "asc" }],
+    });
+  });
+
+  it("rend une page, pas zéro, quand aucun compte ne correspond", async () => {
+    const page = await listUtilisateursAdmin({
+      page: 1,
+      role: "administrateurs",
+      recherche: "introuvable",
+    });
+
+    expect(page).toEqual({ utilisateurs: [], page: 1, pages: 1, total: 0 });
+  });
+
+  it("passe chaque ligne par la fabrique du DTO", async () => {
+    dbUserCount.mockResolvedValue(1);
+    const brute = ligne({
+      roles: ["ROLE_TECH", "ROLE_ADMIN"],
+      isActive: false,
+      emailVerifiedAt: null,
+    });
+    dbUserFindMany.mockResolvedValue([brute]);
+
+    const page = await listUtilisateursAdmin({
+      page: 1,
+      role: "tous",
+      recherche: "",
+    });
+
+    // Rôles triés et statut lu sur deux colonnes : la liste et la fiche
+    // doivent rendre le même jeton pour la même ligne, sinon la fiche
+    // ouverte depuis la liste serait périmée d'avance.
+    expect(page.utilisateurs).toEqual([versUtilisateurAdmin(brute)]);
+    expect(page.utilisateurs[0]).toMatchObject({
+      roles: ["ROLE_ADMIN", "ROLE_TECH"],
+      statut: "en_attente",
+    });
+  });
+});
+
+describe("lireUtilisateurAdmin", () => {
+  it("ne lit qu'un compte vivant, et rend le même DTO que la liste", async () => {
+    const brute = ligne();
+    dbUserFindFirst.mockResolvedValue(brute);
+
+    const fiche = await lireUtilisateurAdmin(CIBLE);
+
+    expect(dbUserFindFirst.mock.calls[0]?.[0]).toMatchObject({
+      where: { id: CIBLE, deletedAt: null },
+    });
+    expect(fiche).toEqual(versUtilisateurAdmin(brute));
+  });
+
+  it("rend null sur un compte inconnu ou effacé", async () => {
+    dbUserFindFirst.mockResolvedValue(null);
+    expect(await lireUtilisateurAdmin(CIBLE)).toBeNull();
+  });
+});
+
+describe("UtilisateurAdmin - ce que le DTO ne porte pas", () => {
+  it("n'expose rien d'autre que les huit champs de l'écran", async () => {
+    // Le DTO traverse jusqu'à un composant client (`UserForm`). Une colonne
+    // ajoutée demain au `select` ne doit pas voyager avec : ni la date de
+    // vérification, ni `sessions_revoked_at`, ni un hash.
+    const elargi = {
+      ...ligne(),
+      sessionsRevokedAt: new Date("2026-12-01T00:00:00.000Z"),
+      deletedAt: null,
+      passwordHash: "$argon2id$v=19$m=19456,t=2,p=1$sel$hash",
+    };
+
+    const dto = versUtilisateurAdmin(elargi);
+
+    expect(Object.keys(dto).sort()).toEqual([
+      "email",
+      "firstname",
+      "id",
+      "lastname",
+      "phone",
+      "roles",
+      "statut",
+      "version",
+    ]);
+    expect(JSON.stringify(dto)).not.toContain("argon2id");
+  });
+});
+
+describe("gardes « soi-même » - sur l'identifiant LU, jamais celui reçu", () => {
+  beforeEach(() => {
+    userUpdateMany.mockResolvedValue({ count: 1 });
+    interventionCount.mockResolvedValue(0);
+  });
+
+  it("refuse le retrait de son propre rôle admin quand la charge utile déguise l'identifiant", async () => {
+    // 🐛 Ce que ce test discrimine : une garde écrite
+    // `entree.id === actorId` au lieu de `ligne.id === actorId`. La colonne
+    // est de type `uuid` : Postgres retrouve la ligne quelle que soit la
+    // casse du littéral, mais la comparaison de chaînes, elle, échoue - et
+    // le dernier administrateur se retirerait son rôle en passant son propre
+    // identifiant en majuscules.
+    const moi = ligne({ id: ADMIN_ACTEUR, roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(moi);
+
+    const resultat = await modifierUtilisateur(
+      {
+        ...fiche(moi),
+        id: ADMIN_ACTEUR.toUpperCase(),
+        roles: ["ROLE_CLIENT", "ROLE_TECH"],
+      },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "soi_admin" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse sa propre désactivation quand la charge utile déguise l'identifiant", async () => {
+    const moi = ligne({ id: ADMIN_ACTEUR, roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(moi);
+
+    const resultat = await changerActiviteUtilisateur(
+      {
+        id: ADMIN_ACTEUR.toUpperCase(),
+        version: versUtilisateurAdmin(moi).version,
+        actif: false,
+      },
+      ADMIN_ACTEUR,
+      new Date("2026-12-09T10:00:00.000Z"),
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "soi_meme" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("écrit sur la ligne lue, pas sur l'identifiant reçu", async () => {
+    const cible = ligne();
+    userFindFirst.mockResolvedValue(cible);
+
+    await modifierUtilisateur(
+      { ...fiche(cible), id: CIBLE.toUpperCase(), firstname: "Ines" },
+      ADMIN_ACTEUR,
+    );
+
+    const appel = userUpdateMany.mock.calls[0]?.[0] as {
+      where: { id: string };
+    };
+    expect(appel.where.id).toBe(CIBLE);
+    expect(auditCreate.mock.calls[0]?.[0]).toMatchObject({
+      data: { entityId: CIBLE },
+    });
+  });
+
+  it("retire le rôle admin d'un AUTRE compte qui ajoute des rôles, si un admin reste", async () => {
+    // Le symétrique du premier test : la garde porte sur « soi », pas sur le
+    // geste. Un administrateur en rétrograde un autre, et le cumul de rôles
+    // ne doit pas brouiller la lecture du retrait.
+    const autre = ligne({ id: CIBLE, roles: ["ROLE_ADMIN"] });
+    userFindFirst.mockResolvedValue(autre);
+    userCount.mockResolvedValue(1);
+
+    const resultat = await modifierUtilisateur(
+      { ...fiche(autre), roles: ["ROLE_CLIENT", "ROLE_TECH"] },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toMatchObject({ ok: true, changements: ["roles"] });
+    expect(userUpdateMany.mock.calls[0]?.[0]).toMatchObject({
+      data: { roles: ["ROLE_CLIENT", "ROLE_TECH"] },
+    });
+  });
+});
+
+describe("audit de l'invitation - ce que la trace porte", () => {
+  it("trace les rôles accordés et le compte inactif, sans email ni nom", async () => {
+    // `US-UTILISATEUR-AJOUTER` : `action=CREATE`, `entity_type=users`,
+    // `actor_id=moi`. Le contenu de `details` n'était pas éprouvé : une trace
+    // vide passerait les tests tout en ne disant plus QUELS rôles ont été
+    // accordés, seule information que la ligne `users` perdra au droit à
+    // l'oubli (Constitution §4.2).
+    userCreate.mockResolvedValue({
+      id: CIBLE,
+      email: "ines.garnier@exemple.fr",
+      firstname: "Inès",
+    });
+    verificationTokenCreate.mockResolvedValue({ id: "jeton" });
+
+    await inviterUtilisateur(
+      {
+        firstname: "Inès",
+        lastname: "Garnier",
+        email: "ines.garnier@exemple.fr",
+        roles: ["ROLE_ADMIN", "ROLE_TECH"],
+      },
+      ADMIN_ACTEUR,
+      {
+        tokenHash: "b".repeat(64),
+        expiresAt: new Date("2026-12-10T10:00:00.000Z"),
+      },
+    );
+
+    const audit = auditCreate.mock.calls[0]?.[0] as {
+      data: { details: Record<string, unknown> };
+    };
+    expect(audit.data.details).toEqual({
+      roles: { before: null, after: ["ROLE_ADMIN", "ROLE_TECH"] },
+      isActive: { before: null, after: false },
+    });
+    // Le journal survivrait à la pseudonymisation du compte : il ne doit pas
+    // y recopier l'identité.
+    expect(JSON.stringify(audit.data)).not.toContain("exemple.fr");
+    expect(JSON.stringify(audit.data)).not.toContain("Garnier");
   });
 });

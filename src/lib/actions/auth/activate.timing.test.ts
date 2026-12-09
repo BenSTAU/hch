@@ -19,7 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const LATENCE_DB = 10;
 
 /// Un aller-retour `smtp.gmail.com` : connexion, STARTTLS, AUTH, DATA. 150 ms
-/// est également une hypothèse basse — ADR-017 §Décision retient Gmail, pas un
+/// est également une hypothèse basse - ADR-017 §Décision retient Gmail, pas un
 /// relais local.
 const LATENCE_SMTP = 150;
 
@@ -76,6 +76,7 @@ const EN_ATTENTE = {
   firstname: "Camille",
   isActive: false,
   hasCompletedEmailVerification: false,
+  hasLocalPassword: true,
 };
 
 const DEJA_ACTIVE = {
@@ -83,6 +84,7 @@ const DEJA_ACTIVE = {
   firstname: "Alix",
   isActive: true,
   hasCompletedEmailVerification: true,
+  hasLocalPassword: true,
 };
 
 /// Médiane plutôt que moyenne : un hoquet du ramasse-miettes emporte une
@@ -113,7 +115,7 @@ beforeEach(() => {
   sendActivationEmail.mockImplementation(() => apres(LATENCE_SMTP, undefined));
 });
 
-describe("resendActivation — indiscernabilité au chronomètre", () => {
+describe("resendActivation - indiscernabilité au chronomètre", () => {
   it("répond en un temps comparable sur une adresse inconnue et sur un renvoi réel", async () => {
     const inconnu = await medianDuration(() => renvoyer("absent@example.test"));
     const renvoiReel = await medianDuration(() =>
@@ -133,7 +135,7 @@ describe("resendActivation — indiscernabilité au chronomètre", () => {
     // Variante qui compte davantage que la précédente : ici l'adresse EXISTE
     // dans les deux cas, et seul l'état du compte change. C'est la mesure qui
     // sépare « ce compte est en attente d'activation » de « ce compte est
-    // activé » — donc celle qui dit à un attaquant quels comptes n'ont jamais
+    // activé » - donc celle qui dit à un attaquant quels comptes n'ont jamais
     // été activés, et sur lesquels un lien d'activation est encore en vol.
     findAccountForSignup.mockImplementation(() =>
       apres(LATENCE_DB, DEJA_ACTIVE),

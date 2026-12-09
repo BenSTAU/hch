@@ -66,6 +66,8 @@ const {
   replacePendingEmailVerificationToken,
   replacePendingPasswordResetToken,
   resetPasswordWithToken,
+  findInvitationToken,
+  acceptInvitationWithToken,
 } = await import("./auth");
 
 const MAINTENANT = new Date("2026-08-08T12:00:00.000Z");
@@ -125,6 +127,7 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       emailVerifiedAt: MAINTENANT,
+      authProviders: [{ provider: "local" }],
     });
 
     const compte = await findAccountForSignup("camille@example.test");
@@ -134,6 +137,31 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: true,
+      hasLocalPassword: true,
+    });
+  });
+
+  it("dit si le compte a un mot de passe local, ce qui distingue l'invité", async () => {
+    // T-B1-05 : un compte invité par un administrateur n'a pas encore de mot
+    // de passe. Le renvoi doit lui adresser l'invitation, pas l'activation,
+    // dont le lien ouvrirait le compte sans mot de passe.
+    userFindUnique.mockResolvedValue({
+      id: "user-1",
+      firstname: "Inès",
+      isActive: false,
+      emailVerifiedAt: null,
+      authProviders: [],
+    });
+
+    const compte = await findAccountForSignup("ines@example.test");
+
+    expect(compte?.hasLocalPassword).toBe(false);
+    const [args] = userFindUnique.mock.calls[0] as [
+      { select: Record<string, unknown> },
+    ];
+    expect(args.select["authProviders"]).toEqual({
+      where: { provider: "local" },
+      select: { provider: true },
     });
   });
 
@@ -146,6 +174,7 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       emailVerifiedAt: null,
+      authProviders: [{ provider: "local" }],
     });
 
     const compte = await findAccountForSignup("camille@example.test");
@@ -159,6 +188,7 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       emailVerifiedAt: null,
+      authProviders: [{ provider: "local" }],
     });
 
     const compte = await findAccountForSignup("camille@example.test");
@@ -175,6 +205,7 @@ describe("findAccountForSignup", () => {
       firstname: "Camille",
       isActive: false,
       emailVerifiedAt: MAINTENANT,
+      authProviders: [{ provider: "local" }],
     });
     const ferme = await findAccountForSignup("camille@example.test");
 
@@ -183,6 +214,7 @@ describe("findAccountForSignup", () => {
       firstname: "Alix",
       isActive: false,
       emailVerifiedAt: null,
+      authProviders: [{ provider: "local" }],
     });
     const jamaisActive = await findAccountForSignup("alix@example.test");
 
@@ -334,6 +366,28 @@ describe("replacePendingEmailVerificationToken", () => {
     });
   });
 
+  it("prend un verrou consultatif propre au compte avant d'effacer", async () => {
+    // Report de T-V3-05 (DoD 4 de T-B1-05) : même course que le constat B1 de
+    // la réinitialisation. En READ COMMITTED, une transaction ne voit pas le
+    // jeton non commité d'une autre, n'efface rien et insère le sien.
+    await replacePendingEmailVerificationToken({
+      userId: "user-1",
+      tokenHash: "b".repeat(64),
+      expiresAt: EXPIRE_LE,
+    });
+
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    const [requete, cle] = executeRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      string,
+    ];
+    expect(requete.join("?")).toContain("pg_advisory_xact_lock");
+    expect(cle).toBe("email-verification:user-1");
+    expect(executeRaw.mock.invocationCallOrder[0]!).toBeLessThan(
+      tokenDeleteMany.mock.invocationCallOrder[0]!,
+    );
+  });
+
   it("ne touche pas aux jetons DÉJÀ consommés", async () => {
     // Ils sont la trace de l'activation, et le discriminant du renvoi. Les
     // effacer rendrait un compte activé indéfiniment éligible au renvoi.
@@ -373,6 +427,7 @@ describe("findEmailVerificationToken", () => {
       purpose: "email_verification",
       expiresAt: EXPIRE_LE,
       usedAt: null,
+      user: { authProviders: [{ provider: "local" }] },
     });
 
     expect(await findEmailVerificationToken("c".repeat(64))).toEqual({
@@ -397,6 +452,22 @@ describe("findEmailVerificationToken", () => {
 
     expect(await findEmailVerificationToken("c".repeat(64))).toBeNull();
   });
+
+  it("traite le jeton d'un compte invité, sans mot de passe, comme inexistant", async () => {
+    // Le lien d'invitation et celui d'activation partagent l'usage
+    // `email_verification` (SPEC, dictionnaire). Collé dans `/activation`, le
+    // premier ouvrirait un compte sans mot de passe : il n'y est pas reconnu.
+    tokenFindUnique.mockResolvedValue({
+      id: "token-1",
+      userId: "user-1",
+      purpose: "email_verification",
+      expiresAt: EXPIRE_LE,
+      usedAt: null,
+      user: { authProviders: [] },
+    });
+
+    expect(await findEmailVerificationToken("c".repeat(64))).toBeNull();
+  });
 });
 
 describe("activateAccountWithToken", () => {
@@ -412,7 +483,14 @@ describe("activateAccountWithToken", () => {
       data: { usedAt: MAINTENANT },
     });
     expect(userUpdate).toHaveBeenCalledWith({
-      where: { id: "user-1", emailVerifiedAt: null, deletedAt: null },
+      where: {
+        id: "user-1",
+        emailVerifiedAt: null,
+        deletedAt: null,
+        // Second filet du refus de `findEmailVerificationToken` : un compte
+        // sans mot de passe local ne s'active que par l'invitation.
+        authProviders: { some: { provider: "local" } },
+      },
       data: { isActive: true, emailVerifiedAt: MAINTENANT },
     });
   });
@@ -797,5 +875,168 @@ describe("resetPasswordWithToken", () => {
     await expect(resetPasswordWithToken(ENTREE)).rejects.toThrow(
       "connexion perdue",
     );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Invitation - `US-UTILISATEUR-AJOUTER` (T-B1-05)
+// ─────────────────────────────────────────────────────────────────────────
+
+describe("findInvitationToken", () => {
+  function jeton(
+    user: Record<string, unknown>,
+    purpose = "email_verification",
+  ) {
+    return {
+      id: "token-1",
+      userId: "user-1",
+      purpose,
+      expiresAt: EXPIRE_LE,
+      usedAt: null,
+      user: {
+        email: "ines@example.test",
+        firstname: "Inès",
+        lastname: "Garnier",
+        isActive: false,
+        deletedAt: null,
+        emailVerifiedAt: null,
+        authProviders: [],
+        ...user,
+      },
+    };
+  }
+
+  it("cherche par hash et rend le contexte de la politique pour un invité", async () => {
+    tokenFindUnique.mockResolvedValue(jeton({}));
+
+    const trouve = await findInvitationToken("e".repeat(64));
+
+    expect(tokenFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tokenHash: "e".repeat(64) } }),
+    );
+    expect(trouve).toEqual({
+      id: "token-1",
+      userId: "user-1",
+      expiresAt: EXPIRE_LE,
+      usedAt: null,
+      account: {
+        email: "ines@example.test",
+        firstname: "Inès",
+        lastname: "Garnier",
+      },
+    });
+  });
+
+  it("traite un jeton de réinitialisation comme inexistant", async () => {
+    tokenFindUnique.mockResolvedValue(jeton({}, "password_reset"));
+    expect(await findInvitationToken("e".repeat(64))).toBeNull();
+  });
+
+  it("rend null quand le hash ne correspond à rien", async () => {
+    expect(await findInvitationToken("e".repeat(64))).toBeNull();
+  });
+
+  it("n'admet pas le lien d'activation d'une inscription", async () => {
+    // Le compte a déjà un mot de passe : `/invitation` lui en ferait poser un
+    // second, sans la preuve de l'ancien.
+    tokenFindUnique.mockResolvedValue(
+      jeton({ authProviders: [{ provider: "local" }] }),
+    );
+    expect((await findInvitationToken("e".repeat(64)))?.account).toBeNull();
+  });
+
+  it("n'admet ni compte déjà vérifié, ni compte effacé, ni compte actif", async () => {
+    for (const etat of [
+      { emailVerifiedAt: MAINTENANT },
+      { deletedAt: MAINTENANT },
+      { isActive: true },
+    ]) {
+      tokenFindUnique.mockResolvedValue(jeton(etat));
+      expect((await findInvitationToken("e".repeat(64)))?.account).toBeNull();
+    }
+  });
+});
+
+describe("acceptInvitationWithToken", () => {
+  const ENTREE = {
+    tokenId: "token-1",
+    userId: "user-1",
+    passwordHash: "$argon2id$v=19$m=19456,t=2,p=1$sel$hash",
+    now: MAINTENANT,
+  };
+
+  beforeEach(() => {
+    tokenUpdateMany.mockResolvedValue({ count: 1 });
+    userUpdateMany.mockResolvedValue({ count: 1 });
+    authProviderCreate.mockResolvedValue({ id: 1 });
+  });
+
+  it("consomme le jeton sous garde, active le compte et pose le mot de passe", async () => {
+    expect(await acceptInvitationWithToken(ENTREE)).toBe(true);
+
+    expect(tokenUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: "token-1",
+        userId: "user-1",
+        purpose: "email_verification",
+        usedAt: null,
+        expiresAt: { gt: MAINTENANT },
+      },
+      data: { usedAt: MAINTENANT },
+    });
+    expect(tokenDeleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", purpose: "email_verification", usedAt: null },
+    });
+    expect(userUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: "user-1",
+        isActive: false,
+        deletedAt: null,
+        emailVerifiedAt: null,
+        authProviders: { none: { provider: "local" } },
+      },
+      data: { isActive: true, emailVerifiedAt: MAINTENANT },
+    });
+    expect(authProviderCreate).toHaveBeenCalledWith({
+      data: {
+        userId: "user-1",
+        provider: "local",
+        passwordHash: ENTREE.passwordHash,
+      },
+    });
+  });
+
+  it("n'écrit rien d'autre quand le jeton n'est plus consommable", async () => {
+    tokenUpdateMany.mockResolvedValue({ count: 0 });
+
+    expect(await acceptInvitationWithToken(ENTREE)).toBe(false);
+    expect(userUpdateMany).not.toHaveBeenCalled();
+    expect(authProviderCreate).not.toHaveBeenCalled();
+  });
+
+  it("annule quand le compte n'est plus un invité", async () => {
+    // Désactivé par un admin après avoir été vérifié, effacé, ou doté d'un
+    // mot de passe entre-temps : la consommation du jeton doit être annulée.
+    userUpdateMany.mockResolvedValue({ count: 0 });
+
+    expect(await acceptInvitationWithToken(ENTREE)).toBe(false);
+    expect(authProviderCreate).not.toHaveBeenCalled();
+  });
+
+  it("perd proprement la course contre une autre création du provider", async () => {
+    authProviderCreate.mockRejectedValue({ code: "P2002" });
+    expect(await acceptInvitationWithToken(ENTREE)).toBe(false);
+  });
+
+  it("laisse remonter une panne de base", async () => {
+    tokenUpdateMany.mockRejectedValue(new Error("connexion perdue"));
+    await expect(acceptInvitationWithToken(ENTREE)).rejects.toThrow(
+      "connexion perdue",
+    );
+  });
+
+  it("n'écrit aucun audit, comme l'activation", async () => {
+    await acceptInvitationWithToken(ENTREE);
+    expect(auditLogCreate).not.toHaveBeenCalled();
   });
 });

@@ -11,7 +11,11 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 
-import type { SetPasswordFormState } from "@/lib/validations/auth";
+import {
+  INVITATION_LINK_MESSAGES,
+  PASSWORD_RESET_LINK_MESSAGES,
+  type SetPasswordFormState,
+} from "@/lib/validations/auth";
 
 const { SetPasswordForm } = await import("./set-password-form");
 
@@ -24,9 +28,17 @@ const action =
     ) => Promise<SetPasswordFormState>
   >();
 
+/// La variante de réinitialisation : depuis T-B1-05, les messages du lien et
+/// le recours sont des props, plus des constantes du formulaire.
 function rendre() {
   return render(
-    <SetPasswordForm action={action} token={JETON} submitLabel="Enregistrer" />,
+    <SetPasswordForm
+      action={action}
+      token={JETON}
+      submitLabel="Enregistrer"
+      linkMessages={PASSWORD_RESET_LINK_MESSAGES}
+      recours={{ href: "/mot-de-passe-oublie", libelle: "Refaire une demande" }}
+    />,
   );
 }
 
@@ -225,5 +237,49 @@ describe("SetPasswordForm : soumission", () => {
     expect(
       screen.getByRole("link", { name: "Refaire une demande" }),
     ).toHaveAttribute("href", "/mot-de-passe-oublie");
+  });
+
+  it("dit les messages et le recours qu'on lui passe : la variante d'invitation", async () => {
+    // Report de T-V3-05 (constat B3) : la branche de refus codait en dur les
+    // messages et le lien de la réinitialisation. Un invité dont le lien a
+    // expiré n'a rien à « redemander » sur `/mot-de-passe-oublie`.
+    action.mockResolvedValue({ outcome: "expired" });
+    const user = userEvent.setup();
+    render(
+      <SetPasswordForm
+        action={action}
+        token={JETON}
+        submitLabel="Activer mon compte"
+        linkMessages={INVITATION_LINK_MESSAGES}
+        recours={{
+          href: "/activation?renvoi=1",
+          libelle: "Recevoir un nouveau lien",
+        }}
+      />,
+    );
+
+    await user.type(
+      screen.getByLabelText("Mot de passe", { exact: true }),
+      "une-phrase-de-passe-solide",
+    );
+    await user.type(
+      screen.getByLabelText("Confirmer le mot de passe"),
+      "une-phrase-de-passe-solide",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Activer mon compte" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        INVITATION_LINK_MESSAGES.expired,
+      );
+    });
+    expect(
+      screen.getByRole("link", { name: "Recevoir un nouveau lien" }),
+    ).toHaveAttribute("href", "/activation?renvoi=1");
+    expect(
+      screen.queryByRole("link", { name: "Refaire une demande" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -115,6 +115,9 @@ describe("inventaire des Server Actions", () => {
       "adresses/verifier-adresse.ts": ["actionClient"],
       // Deux actions dans le même module : activer, et redemander un lien.
       "auth/activate.ts": ["actionClient", "actionClient"],
+      // L'acceptation d'une invitation (T-B1-05) : anonyme par nature, l'invité
+      // n'a pas encore de mot de passe. Le jeton est sa seule preuve.
+      "auth/invitation.ts": ["actionClient"],
       "auth/login.ts": ["actionClient"],
       // `"use server"` sans next-safe-action : la déconnexion n'a aucune
       // entrée à valider, elle efface le cookie et redirige.
@@ -122,6 +125,10 @@ describe("inventaire des Server Actions", () => {
       // Deux actions (T-V3-05) : demander un lien, puis poser le mot de passe.
       // Toutes deux anonymes par nature, la personne a perdu son accès.
       "auth/password-reset.ts": ["actionClient", "actionClient"],
+      // L'adaptateur `useActionState` partagé par la réinitialisation et
+      // l'invitation (T-B1-05). Pas de `"use server"` : il ne fait que lire un
+      // résultat.
+      "auth/set-password-state.ts": [],
       "auth/signup.ts": ["actionClient"],
       // Les trois mutations du domaine `cycles` (T-V3-16). Toutes en
       // `authActionClient` : le propriétaire vient de la session, et `cycles.id`
@@ -167,6 +174,15 @@ describe("inventaire des Server Actions", () => {
       "produits/retirer-produit.ts": ["authActionClient"],
       // Helper d'invalidation, synchrone, hors `"use server"`.
       "produits/revalidation.ts": [],
+      // Les trois mutations de l'écran « Utilisateurs » (T-B1-05), admin only
+      // (Constitution §3.1) : la gestion des comptes et des rôles.
+      "users/changer-activite-utilisateur.ts": ["adminActionClient"],
+      "users/inviter-utilisateur.ts": ["adminActionClient"],
+      // Catalogue de libellés, pas une action.
+      "users/messages.ts": [],
+      "users/modifier-utilisateur.ts": ["adminActionClient"],
+      // Helper d'invalidation, synchrone, hors `"use server"`.
+      "users/revalidation.ts": [],
       "users/supprimer-compte.ts": ["authActionClient"],
     });
   });
@@ -209,17 +225,19 @@ describe("inventaire des Server Actions", () => {
   });
 
   it("ne laisse aucune action sur le client nu hors des surfaces anonymes", () => {
-    // `actionClient` sans middleware n'authentifie rien, et chacun de ces six
+    // `actionClient` sans middleware n'authentifie rien, et chacun de ces sept
     // modules doit être postable par un anonyme - c'est leur objet même :
     //
     //   · `login` et `signup`, évidemment ;
     //   · `activate`, atteint depuis un lien d'email, donc sans session ;
     //   · `password-reset` (T-V3-05), pour qui a perdu son mot de passe, et
     //     dont la seconde action part elle aussi d'un lien d'email ;
+    //   · `invitation` (T-B1-05), pour l'invité qui n'a pas encore de mot de
+    //     passe, depuis le lien de son email d'invitation ;
     //   · `verifier-adresse` et `lister-creneaux`, les deux étapes du tunnel
     //     que Constitution §3.2 veut explorables sans compte.
     //
-    // Une septième occurrence serait presque sûrement un oubli de garde, et
+    // Une huitième occurrence serait presque sûrement un oubli de garde, et
     // c'est exactement ce que ce test attrape.
     const nues = Object.entries(inventaire())
       .filter(([, clients]) => clients.includes("actionClient"))
@@ -228,6 +246,7 @@ describe("inventaire des Server Actions", () => {
     expect(nues.sort()).toEqual([
       "adresses/verifier-adresse.ts",
       "auth/activate.ts",
+      "auth/invitation.ts",
       "auth/login.ts",
       "auth/password-reset.ts",
       "auth/signup.ts",

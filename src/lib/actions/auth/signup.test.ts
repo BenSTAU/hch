@@ -30,6 +30,11 @@ vi.mock("@/lib/email/activation", () => ({
   sendActivationEmail: (input: unknown) => sendActivationEmail(input),
 }));
 
+const sendInvitationEmail = vi.fn();
+vi.mock("@/lib/email/invitation", () => ({
+  sendInvitationEmail: (input: unknown) => sendInvitationEmail(input),
+}));
+
 // `dispatchEmail` confie l'envoi à `after()` de Next, hors du chemin de réponse
 // (`src/lib/email/dispatch.ts`). Le mock l'appelle IMMÉDIATEMENT et ne l'attend
 // pas : les assertions sur `sendActivationEmail` restent valides, et l'échec du
@@ -88,6 +93,7 @@ function compte(overrides: Record<string, unknown> = {}) {
     firstname: "Camille",
     isActive: false,
     hasCompletedEmailVerification: false,
+    hasLocalPassword: true,
     ...overrides,
   };
 }
@@ -98,6 +104,7 @@ beforeEach(() => {
   findAccountForSignup.mockResolvedValue(null);
   createLocalAccount.mockResolvedValue({ userId: "user-1" });
   sendActivationEmail.mockResolvedValue(undefined);
+  sendInvitationEmail.mockResolvedValue(undefined);
   consumeRateLimit.mockResolvedValue({ allowed: true });
 });
 
@@ -547,5 +554,63 @@ describe("signupFormAction : adaptateur `useActionState`", () => {
       email: "pas-un-email",
     });
     expect(JSON.stringify(state)).not.toContain("un-mot-de-passe-long");
+  });
+});
+
+describe("signup : compte invité par un administrateur (T-B1-05)", () => {
+  // Un invité n'a pas de mot de passe local. Lui envoyer un lien
+  // d'ACTIVATION ouvrirait son compte sans mot de passe, et il suffisait de
+  // connaître l'adresse (plan validé de T-B1-05, point 3).
+  function invite() {
+    return compte({
+      id: "user-9",
+      firstname: "Inès",
+      hasLocalPassword: false,
+    });
+  }
+
+  it("renvoie l'invitation, jamais un lien d'activation", async () => {
+    findAccountForSignup.mockResolvedValue(invite());
+
+    await soumettre({ ...FORMULAIRE, email: "ines@example.test" });
+
+    expect(replacePendingEmailVerificationToken).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-9" }),
+    );
+    expect(sendInvitationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "ines@example.test", firstname: "Inès" }),
+    );
+    expect(sendActivationEmail).not.toHaveBeenCalled();
+  });
+
+  it("ne pose pas le mot de passe saisi sur le compte invité", async () => {
+    findAccountForSignup.mockResolvedValue(invite());
+
+    await soumettre({ ...FORMULAIRE, email: "ines@example.test" });
+
+    expect(createLocalAccount).not.toHaveBeenCalled();
+  });
+
+  it("passe par le même quota et sort par la même redirection", async () => {
+    findAccountForSignup.mockResolvedValue(invite());
+
+    await soumettre({ ...FORMULAIRE, email: "ines@example.test" });
+
+    expect(consumeRateLimit).toHaveBeenCalledWith(
+      "activation:ines@example.test",
+      3,
+      24 * 60 * 60 * 1000,
+    );
+    expect(redirect).toHaveBeenCalledWith(CONFIRMATION);
+  });
+
+  it("n'envoie rien au-delà du quota", async () => {
+    findAccountForSignup.mockResolvedValue(invite());
+    consumeRateLimit.mockResolvedValue({ allowed: false });
+
+    await soumettre({ ...FORMULAIRE, email: "ines@example.test" });
+
+    expect(sendInvitationEmail).not.toHaveBeenCalled();
+    expect(replacePendingEmailVerificationToken).not.toHaveBeenCalled();
   });
 });

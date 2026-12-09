@@ -1,4 +1,4 @@
-import { Package, Settings, Tag } from "lucide-react";
+import { Package, Settings, Tag, Users } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 const ICONES: Record<SegmentAdmin, typeof Tag> = {
   forfaits: Tag,
   produits: Package,
+  utilisateurs: Users,
   parametres: Settings,
 };
 
@@ -32,7 +33,10 @@ export function CoquilleEspaceAdmin({
   return (
     <main className="mx-auto flex w-full max-w-[1920px] flex-1 flex-col gap-8 px-5 py-6 md:flex-row md:px-16 md:py-10">
       <nav aria-label="Administration" className="w-full shrink-0 md:w-56">
-        <ul className="flex flex-row gap-2 overflow-x-auto md:flex-col md:gap-1 md:overflow-visible">
+        {/* Sous `md`, les entrées passent à la ligne au lieu de défiler : à
+            375 px, la liste coupait déjà sa troisième entrée (décision du
+            2026-12-09, T-B1-05). */}
+        <ul className="flex flex-row flex-wrap gap-2 md:flex-col md:flex-nowrap md:gap-1">
           {NAV_ADMIN.map(({ segment, href, libelle }) => {
             const courant = segment === actif;
             const Icone = ICONES[segment];

@@ -26,6 +26,11 @@ vi.mock("@/lib/email/activation", () => ({
   sendActivationEmail: (input: unknown) => sendActivationEmail(input),
 }));
 
+const sendInvitationEmail = vi.fn();
+vi.mock("@/lib/email/invitation", () => ({
+  sendInvitationEmail: (input: unknown) => sendInvitationEmail(input),
+}));
+
 // `dispatchEmail` confie l'envoi à `after()` de Next, hors du chemin de réponse
 // (`src/lib/email/dispatch.ts`). Le mock l'appelle IMMÉDIATEMENT et ne l'attend
 // pas : les assertions sur `sendActivationEmail` restent valides, et l'échec du
@@ -83,9 +88,10 @@ beforeEach(() => {
   findAccountForSignup.mockResolvedValue(null);
   consumeRateLimit.mockResolvedValue({ allowed: true });
   sendActivationEmail.mockResolvedValue(undefined);
+  sendInvitationEmail.mockResolvedValue(undefined);
 });
 
-describe("activateAccount — cas nominal", () => {
+describe("activateAccount - cas nominal", () => {
   it("cherche le jeton par son HASH", async () => {
     findEmailVerificationToken.mockResolvedValue(jetonEnBase());
 
@@ -156,7 +162,7 @@ describe("activateAccount — cas nominal", () => {
   });
 });
 
-describe("activateAccount — refus", () => {
+describe("activateAccount - refus", () => {
   it("dit « invalide » pour un jeton inconnu", async () => {
     const result = await activer({ token: JETON });
 
@@ -229,7 +235,7 @@ describe("activateAccount — refus", () => {
   });
 });
 
-describe("activateAccount — rejeu concurrent", () => {
+describe("activateAccount - rejeu concurrent", () => {
   // L'anti-rejeu tient en base, `activateAccountWithToken` conditionnant son
   // update à `usedAt: null`. Ce qui se joue ici est ce que le PERDANT voit :
   // la SPEC ne distingue pas un jeton consommé il y a une heure de celui
@@ -252,7 +258,7 @@ describe("activateAccount — rejeu concurrent", () => {
   });
 });
 
-describe("resendActivation — anti-abus", () => {
+describe("resendActivation - anti-abus", () => {
   it("décompte le quota AVANT toute lecture de compte", async () => {
     // PLAN S4 §11.2 : « le compteur doit exister pour toute chaîne tentée ».
     // Décompter après la lecture laisserait un attaquant marteler l'action avec
@@ -276,6 +282,7 @@ describe("resendActivation — anti-abus", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -289,6 +296,7 @@ describe("resendActivation — anti-abus", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -310,6 +318,7 @@ describe("resendActivation — anti-abus", () => {
       firstname: "Camille",
       isActive: true,
       hasCompletedEmailVerification: true,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -318,13 +327,14 @@ describe("resendActivation — anti-abus", () => {
   });
 
   it("n'envoie rien à un compte désactivé par un administrateur", async () => {
-    // Le lien réactiverait un compte que l'administrateur a fermé — cf. la
+    // Le lien réactiverait un compte que l'administrateur a fermé - cf. la
     // consolidation `is_activated` → `is_active` du dictionnaire v2.
     findAccountForSignup.mockResolvedValue({
       id: "user-1",
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: true,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -334,7 +344,7 @@ describe("resendActivation — anti-abus", () => {
   });
 });
 
-describe("resendActivation — réponse indiscernable", () => {
+describe("resendActivation - réponse indiscernable", () => {
   it("répond la même chose sur un email inconnu et sur un renvoi réel", async () => {
     const surInconnu = await resendActivation({
       email: "inconnu@example.test",
@@ -345,6 +355,7 @@ describe("resendActivation — réponse indiscernable", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
     const surRenvoi = await resendActivation({ email: "camille@example.test" });
 
@@ -376,6 +387,7 @@ describe("resendActivation — réponse indiscernable", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
     sendActivationEmail.mockRejectedValue(new Error("EAUTH"));
 
@@ -399,9 +411,44 @@ describe("resendActivation — réponse indiscernable", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
     const enAttente = await resendActivation({ email: "camille@example.test" });
 
     expect(enAttente?.data).toEqual(inconnu?.data);
+  });
+});
+
+describe("resendActivation : compte invité par un administrateur (T-B1-05)", () => {
+  const INVITE = {
+    id: "user-9",
+    firstname: "Inès",
+    isActive: false,
+    hasCompletedEmailVerification: false,
+    hasLocalPassword: false,
+  };
+
+  it("renvoie l'invitation, jamais un lien d'activation", async () => {
+    findAccountForSignup.mockResolvedValue(INVITE);
+
+    const reponse = await resendActivation({ email: "ines@example.test" });
+
+    expect(reponse?.data).toEqual({ sent: true });
+    expect(replacePendingEmailVerificationToken).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-9" }),
+    );
+    expect(sendInvitationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "ines@example.test", firstname: "Inès" }),
+    );
+    expect(sendActivationEmail).not.toHaveBeenCalled();
+  });
+
+  it("n'envoie rien au-delà du quota", async () => {
+    findAccountForSignup.mockResolvedValue(INVITE);
+    consumeRateLimit.mockResolvedValue({ allowed: false });
+
+    await resendActivation({ email: "ines@example.test" });
+
+    expect(sendInvitationEmail).not.toHaveBeenCalled();
   });
 });

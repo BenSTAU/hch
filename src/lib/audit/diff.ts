@@ -16,7 +16,18 @@ import type { Prisma } from "@prisma/client";
 /// Un `Decimal` n'est pas comparable ici : il compare par référence sous
 /// `Object.is` et ne se sérialise pas proprement vers `JSONB`. Il se normalise
 /// en chaîne avant d'arriver.
-export type ValeurAuditable = string | number | boolean | null;
+///
+/// Un tableau de chaînes l'est depuis T-B1-05, pour `users.roles` : comparé
+/// élément par élément, donc déjà normalisé (trié) par l'appelant (règle 4).
+export type ValeurAuditable =
+  string | number | boolean | null | readonly string[];
+
+function egales(a: ValeurAuditable, b: ValeurAuditable): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((valeur, i) => valeur === b[i]);
+  }
+  return Object.is(a, b);
+}
 
 export type DiffChamps = Record<
   string,
@@ -34,7 +45,7 @@ export function diffChamps(
 
   for (const [champ, valeurApres] of Object.entries(apres)) {
     const valeurAvant = avant[champ] ?? null;
-    if (Object.is(valeurAvant, valeurApres)) continue;
+    if (egales(valeurAvant, valeurApres)) continue;
 
     diff[champ] = { before: valeurAvant, after: valeurApres };
   }

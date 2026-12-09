@@ -29,12 +29,12 @@ import {
 } from "@/lib/rate-limit";
 import { actionClient } from "@/lib/safe-action";
 import {
-  PASSWORD_POLICY_MESSAGES,
   forgotPasswordSchema,
   resetPasswordSchema,
-  type SetPasswordField,
   type SetPasswordFormState,
 } from "@/lib/validations/auth";
+
+import { versEtatDefinirMotDePasse } from "./set-password-state";
 
 /// `US-COMPTE-MOT-DE-PASSE-OUBLIE` §Cas nominal : « redirigé vers
 /// `US-COMPTE-CONNECTER` avec message ». Aucune session ouverte au passage,
@@ -175,69 +175,17 @@ export async function requestPasswordResetFormAction(
   return { sent: true };
 }
 
-const CHAMPS: readonly SetPasswordField[] = [
-  "password",
-  "passwordConfirmation",
-];
-
 export async function resetPasswordFormAction(
   _prevState: SetPasswordFormState,
   formData: FormData,
 ): Promise<SetPasswordFormState> {
   const champ = (nom: string): string => String(formData.get(nom) ?? "");
 
-  const result = await resetPassword({
-    token: champ("token"),
-    password: champ("password"),
-    passwordConfirmation: champ("passwordConfirmation"),
-  });
-
-  // Succès : `resetPassword` a déjà redirigé par throw.
-  const data = result?.data;
-  if (data && "outcome" in data) {
-    return { outcome: data.outcome };
-  }
-  if (data && "policy" in data) {
-    return {
-      error: "Vérifiez les champs du formulaire.",
-      fieldErrors: { password: PASSWORD_POLICY_MESSAGES[data.policy] },
-    };
-  }
-
-  if (result?.serverError) {
-    return { error: result.serverError };
-  }
-
-  // Un jeton malformé passe avant les champs : aucune correction de saisie
-  // ne le rendrait utilisable.
-  if (premierMessage(result?.validationErrors, "token") !== undefined) {
-    return { outcome: "invalid" };
-  }
-
-  const fieldErrors: Partial<Record<SetPasswordField, string>> = {};
-  for (const nom of CHAMPS) {
-    const message = premierMessage(result?.validationErrors, nom);
-    if (message !== undefined) fieldErrors[nom] = message;
-  }
-
-  // Sans message de champ, le repli reste une erreur de formulaire : un
-  // « Lien invalide » retirerait le formulaire sur un lien bon (constat B2
-  // du testeur).
-  return Object.keys(fieldErrors).length > 0
-    ? { error: "Vérifiez les champs du formulaire.", fieldErrors }
-    : { error: "Vérifiez les champs du formulaire." };
-}
-
-/// Même lecture défensive qu'à l'inscription : la forme
-/// `{ champ: { _errors: string[] } }` appartient à next-safe-action.
-function premierMessage(erreurs: unknown, champ: string): string | undefined {
-  if (typeof erreurs !== "object" || erreurs === null) return undefined;
-
-  const entree = (erreurs as Record<string, unknown>)[champ];
-  if (typeof entree !== "object" || entree === null) return undefined;
-
-  const liste = (entree as { _errors?: unknown })._errors;
-  return Array.isArray(liste) && typeof liste[0] === "string"
-    ? liste[0]
-    : undefined;
+  return versEtatDefinirMotDePasse(
+    await resetPassword({
+      token: champ("token"),
+      password: champ("password"),
+      passwordConfirmation: champ("passwordConfirmation"),
+    }),
+  );
 }
