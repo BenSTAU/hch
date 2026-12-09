@@ -208,17 +208,24 @@ export async function resetPasswordFormAction(
     return { error: result.serverError };
   }
 
+  // Un jeton malformé passe avant les champs : aucune correction de saisie
+  // ne le rendrait utilisable.
+  if (premierMessage(result?.validationErrors, "token") !== undefined) {
+    return { outcome: "invalid" };
+  }
+
   const fieldErrors: Partial<Record<SetPasswordField, string>> = {};
   for (const nom of CHAMPS) {
     const message = premierMessage(result?.validationErrors, nom);
     if (message !== undefined) fieldErrors[nom] = message;
   }
-  if (Object.keys(fieldErrors).length > 0) {
-    return { error: "Vérifiez les champs du formulaire.", fieldErrors };
-  }
 
-  // Seul reste un jeton malformé, que le schéma refuse avant l'action.
-  return { outcome: "invalid" };
+  // Sans message de champ, le repli reste une erreur de formulaire : un
+  // « Lien invalide » retirerait le formulaire sur un lien bon (constat B2
+  // du testeur).
+  return Object.keys(fieldErrors).length > 0
+    ? { error: "Vérifiez les champs du formulaire.", fieldErrors }
+    : { error: "Vérifiez les champs du formulaire." };
 }
 
 /// Même lecture défensive qu'à l'inscription : la forme

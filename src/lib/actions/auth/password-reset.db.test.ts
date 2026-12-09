@@ -37,6 +37,8 @@ const { generateVerificationToken } =
   await import("@/lib/auth/verification-token");
 const { requestPasswordReset, resetPassword } =
   await import("./password-reset");
+const { replacePendingPasswordResetToken } =
+  await import("@/lib/db/queries/auth");
 
 const NOUVEAU = "une-phrase-de-passe-toute-neuve";
 const ANCIEN = "l-ancienne-phrase-de-passe";

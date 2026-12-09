@@ -23,6 +23,7 @@ const userFindFirst = vi.fn();
 const userUpdateMany = vi.fn();
 const tokenUpdateMany = vi.fn();
 const auditLogCreate = vi.fn();
+const executeRaw = vi.fn();
 
 const tx = {
   user: { create: userCreate, update: userUpdate, updateMany: userUpdateMany },
@@ -37,6 +38,7 @@ const tx = {
     updateMany: tokenUpdateMany,
   },
   auditLog: { create: auditLogCreate },
+  $executeRaw: (...args: unknown[]) => executeRaw(...args),
 };
 
 /// Une transaction interactive Prisma annule tout ce qu'elle a écrit quand son
@@ -565,6 +567,27 @@ describe("replacePendingPasswordResetToken", () => {
         expiresAt: EXPIRE_LE,
       },
     });
+  });
+
+  it("prend un verrou consultatif propre au compte avant d'effacer", async () => {
+    // Constat B1 du testeur : sans lui, deux remplacements simultanés laissent
+    // chacun leur jeton. Le verrou doit précéder la suppression.
+    await replacePendingPasswordResetToken({
+      userId: "user-1",
+      tokenHash: "b".repeat(64),
+      expiresAt: EXPIRE_LE,
+    });
+
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    const [requete, cle] = executeRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      string,
+    ];
+    expect(requete.join("?")).toContain("pg_advisory_xact_lock");
+    expect(cle).toBe("password-reset:user-1");
+    expect(executeRaw.mock.invocationCallOrder[0]!).toBeLessThan(
+      tokenDeleteMany.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("ne touche pas aux jetons d'activation du compte", async () => {

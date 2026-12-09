@@ -308,12 +308,19 @@ export async function findAccountForPasswordReset(
 
 /// Une nouvelle demande remplace le lien précédent : deux liens valides pour
 /// un compte feraient deux fenêtres d'une heure au lieu d'une.
+///
+/// **Sous verrou consultatif par compte** (constat B1 du testeur) : en READ
+/// COMMITTED, une transaction ne voit pas le jeton non commité d'une autre,
+/// n'efface rien et insère le sien. Même remède que `consumeRateLimit`.
 export async function replacePendingPasswordResetToken(input: {
   userId: string;
   tokenHash: string;
   expiresAt: Date;
 }): Promise<void> {
+  const cle = `password-reset:${input.userId}`;
   await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${cle}, 0))`;
+
     await tx.verificationToken.deleteMany({
       where: {
         userId: input.userId,
