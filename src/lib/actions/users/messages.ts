@@ -1,6 +1,7 @@
 import type {
   ResultatActivite,
   ResultatInvitation,
+  ResultatModificationClient,
   ResultatModificationUtilisateur,
 } from "@/lib/db/queries/users";
 
@@ -38,6 +39,18 @@ export function messageRefusModificationUtilisateur(
       return DERNIER_ADMIN;
     case "rendez_vous":
       return `Ce technicien a ${String(echec.nombre)} rendez-vous à venir : réaffectez-les d'abord`;
+  }
+}
+
+/// Fiche client - `US-CLIENT-MODIFIER` §Cas d'erreur (T-B1-06).
+export function messageRefusModificationClient(
+  echec: Extract<ResultatModificationClient, { ok: false }>,
+): string {
+  switch (echec.reason) {
+    case "introuvable":
+      return INTROUVABLE;
+    case "perime":
+      return PERIME;
   }
 }
 

@@ -352,9 +352,10 @@ test("le tableau des clients ne déborde pas de sa largeur à 375 px", async ({
   await page.setViewportSize({ width: 375, height: 812 });
   await seConnecter(page, ADMIN_EMAIL, motDePasseAdmin());
   await filtrerClients(page);
-  // C'est le tableau des CLIENTS qui est mesuré, avec ses colonnes propres.
+  // C'est le tableau des CLIENTS qui est mesuré : « Inscription » est sa
+  // colonne propre, visible à 375 px (« Interventions » s'y replie).
   await expect(
-    page.getByRole("columnheader", { name: /Interventions/ }),
+    page.getByRole("columnheader", { name: /Inscription/ }),
   ).toBeVisible();
 
   const mesure = await page

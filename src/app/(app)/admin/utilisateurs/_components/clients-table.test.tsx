@@ -122,6 +122,18 @@ describe("ClientsTable", () => {
     expect(screen.getAllByText("+33612345678")).toHaveLength(2);
   });
 
+  it("garde le nombre d'interventions lisible sous le nom quand sa colonne se replie", () => {
+    // Mesuré par l'E2E à 375 px : la colonne écrasait le nom.
+    rendre([
+      client({ id: "a", email: "a@example.test", nombreInterventions: 0 }),
+      client({ id: "b", email: "b@example.test", nombreInterventions: 1 }),
+      client({ id: "c", email: "c@example.test", nombreInterventions: 2 }),
+    ]);
+    expect(screen.getByText("0 intervention")).toBeInTheDocument();
+    expect(screen.getByText("1 intervention")).toBeInTheDocument();
+    expect(screen.getByText("2 interventions")).toBeInTheDocument();
+  });
+
   it("n'a aucune violation axe", async () => {
     const { container } = rendre();
     expect(await axe(container)).toHaveNoViolations();

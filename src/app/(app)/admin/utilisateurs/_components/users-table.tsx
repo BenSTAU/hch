@@ -13,13 +13,11 @@ import type { UtilisateurAdmin } from "@/lib/db/queries/users";
 import { cheminAdminUtilisateur } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
-import { LIBELLES_STATUT, libelleRole } from "./libelles-roles";
-
-const VARIANTE_STATUT = {
-  actif: "secondary",
-  desactive: "outline",
-  en_attente: "outline",
-} as const;
+import {
+  LIBELLES_STATUT,
+  libelleRole,
+  VARIANTE_STATUT,
+} from "./libelles-roles";
 
 /// Tableau de l'écran « Utilisateurs » - `US-UTILISATEUR-LISTER`. Chaque ligne
 /// ouvre la fiche du compte. Les comptes inactifs restent visibles et grisés,

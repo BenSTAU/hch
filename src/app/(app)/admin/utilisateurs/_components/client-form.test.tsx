@@ -39,8 +39,10 @@ describe("ClientForm", () => {
     const email = screen.getByLabelText("Email");
     expect(email).toHaveValue("ines.garnier@example.test");
     expect(email).toHaveAttribute("readonly");
+    // Regex et non chaîne exacte : `ChampTexte` concatène l'emplacement
+    // d'erreur, vide ici, à la description (`form-field.tsx`, `cablage`).
     expect(email).toHaveAccessibleDescription(
-      "Seul le client peut changer son email.",
+      /^Seul le client peut changer son email\.\s*$/,
     );
   });
 

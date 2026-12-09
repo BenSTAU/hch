@@ -66,6 +66,18 @@ const DATE_COURTE = new Intl.DateTimeFormat("fr-FR", {
   minute: "2-digit",
 });
 
+const DATE_JOUR = new Intl.DateTimeFormat("fr-FR", {
+  timeZone: FUSEAU_EXPLOITATION,
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+/// « 12 mars 2025 » - date d'inscription du filtre « Clients ».
+export function formatDateJour(instant: Date): string {
+  return DATE_JOUR.format(instant);
+}
+
 /// « vendredi 8 août 2026 à 10:00 » - titre du panneau de détail.
 export function formatDateLongue(instant: Date): string {
   return DATE_LONGUE.format(instant);
