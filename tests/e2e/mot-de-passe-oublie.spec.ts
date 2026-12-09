@@ -59,6 +59,14 @@ async function poserJeton(expiresAt: Date): Promise<string> {
   return jeton;
 }
 
+/// Le repère d'alerte de la PAGE, pas l'annonceur de route que Next monte
+/// avec `role="alert"` hors de `<main>` dans le build de production
+/// (`inscription-activation.spec.ts`). Absent sous `pnpm dev`, d'où un test
+/// vert en local et rouge en CI.
+function alerte(page: Page) {
+  return page.getByRole("main").getByRole("alert");
+}
+
 async function auditAxe(page: Page): Promise<void> {
   const resultats = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -123,7 +131,7 @@ test("un lien expire est refuse des l'ouverture", async ({ page }) => {
 
   await page.goto(`/reinitialiser-mot-de-passe?token=${jeton}`);
 
-  await expect(page.getByRole("alert")).toContainText(
+  await expect(alerte(page)).toContainText(
     "Lien expiré : refaites une demande de réinitialisation",
   );
   await expect(
@@ -216,7 +224,7 @@ test("le lien consomme ne rouvre rien", async ({ page }) => {
 
   await page.goto(`/reinitialiser-mot-de-passe?token=${jeton}`);
 
-  await expect(page.getByRole("alert")).toContainText(
+  await expect(alerte(page)).toContainText(
     "Ce lien a déjà été utilisé : connectez-vous ou refaites une demande",
   );
   await expect(page.getByLabel("Mot de passe", { exact: true })).toHaveCount(0);
