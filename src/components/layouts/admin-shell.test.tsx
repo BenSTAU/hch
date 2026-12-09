@@ -56,7 +56,7 @@ describe("CoquilleEspaceAdmin", () => {
     expect(navigation).toBeInTheDocument();
   });
 
-  it("mène aux trois segments livrés", () => {
+  it("mène aux quatre segments livrés", () => {
     render(
       <CoquilleEspaceAdmin actif="forfaits">
         <p>Catalogue</p>
@@ -71,9 +71,33 @@ describe("CoquilleEspaceAdmin", () => {
       "href",
       "/admin/produits",
     );
+    expect(screen.getByRole("link", { name: "Utilisateurs" })).toHaveAttribute(
+      "href",
+      "/admin/utilisateurs",
+    );
     expect(screen.getByRole("link", { name: "Paramètres" })).toHaveAttribute(
       "href",
       "/admin/parametres",
+    );
+  });
+
+  it("passe à la ligne sous `md` au lieu de défiler", () => {
+    // Décision de Benjamin du 2026-12-09 (DoD de T-B1-05) : à 375 px, la
+    // liste défilait et coupait déjà sa troisième entrée. La mesure réelle à
+    // 375 px est dans `tests/e2e/admin-utilisateurs.spec.ts` ; jsdom ne
+    // calcule aucune mise en page, il ne peut lire que les classes.
+    render(
+      <CoquilleEspaceAdmin actif="utilisateurs">
+        <p>Équipe</p>
+      </CoquilleEspaceAdmin>,
+    );
+
+    const liste = screen.getByRole("list");
+    expect(liste).toHaveClass("flex-wrap");
+    expect(liste).not.toHaveClass("overflow-x-auto");
+    expect(screen.getByRole("link", { name: "Utilisateurs" })).toHaveAttribute(
+      "aria-current",
+      "page",
     );
   });
 

@@ -26,6 +26,11 @@ vi.mock("@/lib/email/activation", () => ({
   sendActivationEmail: (input: unknown) => sendActivationEmail(input),
 }));
 
+const sendInvitationEmail = vi.fn();
+vi.mock("@/lib/email/invitation", () => ({
+  sendInvitationEmail: (input: unknown) => sendInvitationEmail(input),
+}));
+
 // `dispatchEmail` confie l'envoi à `after()` de Next, hors du chemin de réponse
 // (`src/lib/email/dispatch.ts`). Le mock l'appelle IMMÉDIATEMENT et ne l'attend
 // pas : les assertions sur `sendActivationEmail` restent valides, et l'échec du
@@ -276,6 +281,7 @@ describe("resendActivation — anti-abus", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -289,6 +295,7 @@ describe("resendActivation — anti-abus", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -310,6 +317,7 @@ describe("resendActivation — anti-abus", () => {
       firstname: "Camille",
       isActive: true,
       hasCompletedEmailVerification: true,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -325,6 +333,7 @@ describe("resendActivation — anti-abus", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: true,
+      hasLocalPassword: true,
     });
 
     await resendActivation({ email: "camille@example.test" });
@@ -345,6 +354,7 @@ describe("resendActivation — réponse indiscernable", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
     const surRenvoi = await resendActivation({ email: "camille@example.test" });
 
@@ -376,6 +386,7 @@ describe("resendActivation — réponse indiscernable", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
     sendActivationEmail.mockRejectedValue(new Error("EAUTH"));
 
@@ -399,9 +410,44 @@ describe("resendActivation — réponse indiscernable", () => {
       firstname: "Camille",
       isActive: false,
       hasCompletedEmailVerification: false,
+      hasLocalPassword: true,
     });
     const enAttente = await resendActivation({ email: "camille@example.test" });
 
     expect(enAttente?.data).toEqual(inconnu?.data);
+  });
+});
+
+describe("resendActivation : compte invité par un administrateur (T-B1-05)", () => {
+  const INVITE = {
+    id: "user-9",
+    firstname: "Inès",
+    isActive: false,
+    hasCompletedEmailVerification: false,
+    hasLocalPassword: false,
+  };
+
+  it("renvoie l'invitation, jamais un lien d'activation", async () => {
+    findAccountForSignup.mockResolvedValue(INVITE);
+
+    const reponse = await resendActivation({ email: "ines@example.test" });
+
+    expect(reponse?.data).toEqual({ sent: true });
+    expect(replacePendingEmailVerificationToken).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-9" }),
+    );
+    expect(sendInvitationEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "ines@example.test", firstname: "Inès" }),
+    );
+    expect(sendActivationEmail).not.toHaveBeenCalled();
+  });
+
+  it("n'envoie rien au-delà du quota", async () => {
+    findAccountForSignup.mockResolvedValue(INVITE);
+    consumeRateLimit.mockResolvedValue({ allowed: false });
+
+    await resendActivation({ email: "ines@example.test" });
+
+    expect(sendInvitationEmail).not.toHaveBeenCalled();
   });
 });

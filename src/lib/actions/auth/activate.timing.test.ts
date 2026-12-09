@@ -76,6 +76,7 @@ const EN_ATTENTE = {
   firstname: "Camille",
   isActive: false,
   hasCompletedEmailVerification: false,
+  hasLocalPassword: true,
 };
 
 const DEJA_ACTIVE = {
@@ -83,6 +84,7 @@ const DEJA_ACTIVE = {
   firstname: "Alix",
   isActive: true,
   hasCompletedEmailVerification: true,
+  hasLocalPassword: true,
 };
 
 /// Médiane plutôt que moyenne : un hoquet du ramasse-miettes emporte une

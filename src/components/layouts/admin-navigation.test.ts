@@ -21,6 +21,7 @@ import {
   CHEMIN_ADMIN_FORFAITS,
   CHEMIN_ADMIN_PARAMETRES,
   CHEMIN_ADMIN_PRODUITS,
+  CHEMIN_ADMIN_UTILISATEURS,
 } from "@/lib/routes";
 
 import { NAV_ADMIN } from "./admin-navigation";
@@ -31,10 +32,11 @@ import { NAV_ADMIN } from "./admin-navigation";
 const RACINE_ROUTES = join(process.cwd(), "src", "app", "(app)");
 
 describe("NAV_ADMIN, les entrées livrées", () => {
-  it("mène aux trois segments de l'espace, et à rien d'autre", () => {
+  it("mène aux quatre segments de l'espace, et à rien d'autre", () => {
     expect(NAV_ADMIN.map((entree) => entree.href)).toEqual([
       CHEMIN_ADMIN_FORFAITS,
       CHEMIN_ADMIN_PRODUITS,
+      CHEMIN_ADMIN_UTILISATEURS,
       CHEMIN_ADMIN_PARAMETRES,
     ]);
   });
