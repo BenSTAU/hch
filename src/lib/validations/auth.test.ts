@@ -8,11 +8,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   LOGIN_REFUSED_MESSAGE,
+  PASSWORD_RESET_ACKNOWLEDGED_MESSAGE,
+  PASSWORD_RESET_DONE_MESSAGE,
+  PASSWORD_RESET_LINK_MESSAGES,
   SIGNUP_ACKNOWLEDGED_MESSAGE,
   activationSchema,
+  forgotPasswordSchema,
   loginSchema,
   normaliserTelephoneFr,
   resendActivationSchema,
+  resetPasswordSchema,
   signupSchema,
 } from "./auth";
 
@@ -494,5 +499,140 @@ describe("signupSchema : téléphone", () => {
         false,
       );
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Mot de passe oublié - `US-COMPTE-MOT-DE-PASSE-OUBLIE` (T-V3-05)
+// ─────────────────────────────────────────────────────────────────────────
+
+describe("forgotPasswordSchema", () => {
+  it("n'exige que l'email, et le ramène en minuscules", () => {
+    // La clé du quota part de cette valeur : sans normalisation, chaque
+    // variante de casse obtiendrait ses trois demandes.
+    expect(forgotPasswordSchema.parse({ email: "Camille@Example.fr" })).toEqual(
+      { email: "camille@example.fr" },
+    );
+  });
+
+  it("refuse un email vide ou mal formé", () => {
+    expect(forgotPasswordSchema.safeParse({ email: "" }).success).toBe(false);
+    expect(
+      forgotPasswordSchema.safeParse({ email: "pas-un-email" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("resetPasswordSchema", () => {
+  const VALIDE_RESET = {
+    token: "a".repeat(43),
+    password: "une-phrase-de-passe-solide",
+    passwordConfirmation: "une-phrase-de-passe-solide",
+  };
+
+  it("accepte un jeton bien formé et deux mots de passe identiques", () => {
+    expect(resetPasswordSchema.safeParse(VALIDE_RESET).success).toBe(true);
+  });
+
+  it("refuse un mot de passe de moins de 12 caractères, avec le message de la SPEC", () => {
+    const parsed = resetPasswordSchema.safeParse({
+      ...VALIDE_RESET,
+      password: "court",
+      passwordConfirmation: "court",
+    });
+
+    expect(parsed.success).toBe(false);
+    expect(JSON.stringify(parsed.error)).toContain(
+      "Mot de passe : 12 caractères minimum",
+    );
+  });
+
+  it("refuse plus de 128 caractères, comptés en points de code", () => {
+    const parsed = resetPasswordSchema.safeParse({
+      ...VALIDE_RESET,
+      password: "🚲".repeat(129),
+      passwordConfirmation: "🚲".repeat(129),
+    });
+
+    expect(parsed.success).toBe(false);
+    expect(JSON.stringify(parsed.error)).toContain(
+      "Mot de passe : 128 caractères maximum",
+    );
+    expect(
+      resetPasswordSchema.safeParse({
+        ...VALIDE_RESET,
+        password: "🚲".repeat(128),
+        passwordConfirmation: "🚲".repeat(128),
+      }).success,
+    ).toBe(true);
+  });
+
+  it("porte la non-correspondance sur le champ de confirmation", () => {
+    const parsed = resetPasswordSchema.safeParse({
+      ...VALIDE_RESET,
+      passwordConfirmation: "une-autre-phrase-de-passe",
+    });
+
+    expect(parsed.success).toBe(false);
+    const issue = parsed.error?.issues.find(
+      (i) => i.message === "Les mots de passe ne correspondent pas",
+    );
+    expect(issue?.path).toEqual(["passwordConfirmation"]);
+  });
+
+  it("compare les deux saisies sur leur forme NFC", () => {
+    // « é » composé (U+00E9) et décomposé (e + U+0301) : même texte à l'écran.
+    const compose = "phrase-de-passe-été";
+    const decompose = "phrase-de-passe-e\u0301te\u0301";
+    expect(
+      resetPasswordSchema.safeParse({
+        ...VALIDE_RESET,
+        password: compose,
+        passwordConfirmation: decompose,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("refuse un jeton qui n'a pas la forme d'un jeton", () => {
+    expect(
+      resetPasswordSchema.safeParse({ ...VALIDE_RESET, token: "pas/un+jeton=" })
+        .success,
+    ).toBe(false);
+    expect(
+      resetPasswordSchema.safeParse({ ...VALIDE_RESET, token: "a".repeat(65) })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("messages de la réinitialisation", () => {
+  it("accuse réception avec le message générique de la SPEC", () => {
+    expect(PASSWORD_RESET_ACKNOWLEDGED_MESSAGE).toBe(
+      "Si un compte existe pour cet email, un lien de réinitialisation vient d'être envoyé",
+    );
+  });
+
+  it("nomme les trois états du lien, sans tiret cadratin", () => {
+    expect(PASSWORD_RESET_LINK_MESSAGES).toEqual({
+      expired: "Lien expiré : refaites une demande de réinitialisation",
+      already_used:
+        "Ce lien a déjà été utilisé : connectez-vous ou refaites une demande",
+      invalid: "Lien invalide",
+    });
+  });
+
+  it("confirme la mise à jour avant la connexion", () => {
+    expect(PASSWORD_RESET_DONE_MESSAGE).toBe(
+      "Mot de passe mis à jour : connectez-vous avec vos nouveaux identifiants",
+    );
+  });
+
+  it("n'écrit aucun tiret cadratin ni demi-cadratin", () => {
+    const tous = [
+      PASSWORD_RESET_ACKNOWLEDGED_MESSAGE,
+      PASSWORD_RESET_DONE_MESSAGE,
+      ...Object.values(PASSWORD_RESET_LINK_MESSAGES),
+    ].join(" ");
+    expect(tous).not.toMatch(/[\u2013\u2014]/);
   });
 });

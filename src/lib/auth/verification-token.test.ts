@@ -8,9 +8,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   EMAIL_VERIFICATION_TTL_MS,
+  PASSWORD_RESET_TTL_MS,
   generateVerificationToken,
   hashVerificationToken,
+  passwordResetTokenExpiry,
   verificationTokenExpiry,
+  verificationTokenState,
 } from "./verification-token";
 
 describe("EMAIL_VERIFICATION_TTL_MS", () => {
@@ -97,5 +100,59 @@ describe("verificationTokenExpiry", () => {
     verificationTokenExpiry(maintenant);
 
     expect(maintenant.toISOString()).toBe("2026-08-08T10:00:00.000Z");
+  });
+});
+
+describe("PASSWORD_RESET_TTL_MS", () => {
+  it("vaut 1 heure", () => {
+    // US-COMPTE-MOT-DE-PASSE-OUBLIE : `purpose=password_reset`, TTL 1 h, plus
+    // court que les 24 h de l'activation.
+    expect(PASSWORD_RESET_TTL_MS).toBe(60 * 60 * 1000);
+  });
+});
+
+describe("passwordResetTokenExpiry", () => {
+  it("ajoute une heure à l'instant fourni", () => {
+    const maintenant = new Date("2026-12-09T10:00:00.000Z");
+
+    expect(passwordResetTokenExpiry(maintenant).toISOString()).toBe(
+      "2026-12-09T11:00:00.000Z",
+    );
+  });
+});
+
+describe("verificationTokenState", () => {
+  const MAINTENANT = new Date("2026-12-09T10:00:00.000Z");
+
+  it("rend `valid` pour un jeton non consommé et non échu", () => {
+    expect(
+      verificationTokenState(
+        { usedAt: null, expiresAt: new Date("2026-12-09T10:00:01.000Z") },
+        MAINTENANT,
+      ),
+    ).toBe("valid");
+  });
+
+  it("rend `expired` à l'échéance exacte, la frontière est incluse", () => {
+    expect(
+      verificationTokenState(
+        { usedAt: null, expiresAt: MAINTENANT },
+        MAINTENANT,
+      ),
+    ).toBe("expired");
+  });
+
+  it("dit `already_used` avant `expired` pour un jeton consommé puis échu", () => {
+    // Le message le plus utile : « déjà utilisé, connectez-vous » plutôt que
+    // « refaites une demande » à quelqu'un qui a déjà abouti.
+    expect(
+      verificationTokenState(
+        {
+          usedAt: new Date("2026-12-09T08:00:00.000Z"),
+          expiresAt: new Date("2026-12-09T09:00:00.000Z"),
+        },
+        MAINTENANT,
+      ),
+    ).toBe("already_used");
   });
 });

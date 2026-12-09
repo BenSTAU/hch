@@ -19,20 +19,32 @@ const tokenDeleteMany = vi.fn();
 const tokenFindUnique = vi.fn();
 const tokenUpdate = vi.fn();
 const authProviderUpdateMany = vi.fn();
+const userFindFirst = vi.fn();
+const userUpdateMany = vi.fn();
+const tokenUpdateMany = vi.fn();
+const auditLogCreate = vi.fn();
 
 const tx = {
-  user: { create: userCreate, update: userUpdate },
-  authProvider: { create: authProviderCreate },
+  user: { create: userCreate, update: userUpdate, updateMany: userUpdateMany },
+  authProvider: {
+    create: authProviderCreate,
+    updateMany: authProviderUpdateMany,
+  },
   verificationToken: {
     create: tokenCreate,
     deleteMany: tokenDeleteMany,
     update: tokenUpdate,
+    updateMany: tokenUpdateMany,
   },
+  auditLog: { create: auditLogCreate },
 };
 
+/// Une transaction interactive Prisma annule tout ce qu'elle a écrit quand son
+/// rappel lève, et relance l'erreur. Le mock ne sait pas annuler ; il relance,
+/// ce qui suffit à vérifier que le helper lève bien pour annuler.
 vi.mock("@/lib/db/client", () => ({
   db: {
-    user: { findUnique: userFindUnique },
+    user: { findUnique: userFindUnique, findFirst: userFindFirst },
     verificationToken: { findUnique: tokenFindUnique },
     authProvider: { updateMany: authProviderUpdateMany },
     $transaction: (callback: (client: typeof tx) => unknown) => callback(tx),
@@ -41,12 +53,17 @@ vi.mock("@/lib/db/client", () => ({
 
 const {
   EMAIL_VERIFICATION_PURPOSE,
+  PASSWORD_RESET_PURPOSE,
   activateAccountWithToken,
   createLocalAccount,
+  findAccountForPasswordReset,
   findAccountForSignup,
   findEmailVerificationToken,
+  findPasswordResetToken,
   replaceLocalPasswordHash,
   replacePendingEmailVerificationToken,
+  replacePendingPasswordResetToken,
+  resetPasswordWithToken,
 } = await import("./auth");
 
 const MAINTENANT = new Date("2026-08-08T12:00:00.000Z");
@@ -484,5 +501,278 @@ describe("findUserById", () => {
       { select: Record<string, unknown> },
     ];
     expect(args.select["sessionsRevokedAt"]).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Réinitialisation du mot de passe - `US-COMPTE-MOT-DE-PASSE-OUBLIE`
+// ─────────────────────────────────────────────────────────────────────────
+
+describe("PASSWORD_RESET_PURPOSE", () => {
+  it("vaut la seconde valeur que le CHECK SQL accepte", () => {
+    expect(PASSWORD_RESET_PURPOSE).toBe("password_reset");
+  });
+});
+
+describe("findAccountForPasswordReset", () => {
+  it("ne retient qu'un compte actif, non effacé, porteur d'un mot de passe local", async () => {
+    // Plan validé de T-V3-05, point 5 : un compte sans provider local est
+    // traité comme un compte inactif. Créer un mot de passe là où il n'y en a
+    // jamais eu trancherait le rattachement Google et mot de passe (ADR-005).
+    userFindFirst.mockResolvedValue({ id: "user-1", firstname: "Camille" });
+
+    const compte = await findAccountForPasswordReset("camille@example.test");
+
+    expect(compte).toEqual({ id: "user-1", firstname: "Camille" });
+    expect(userFindFirst).toHaveBeenCalledWith({
+      where: {
+        email: "camille@example.test",
+        isActive: true,
+        deletedAt: null,
+        authProviders: { some: { provider: "local" } },
+      },
+      select: { id: true, firstname: true },
+    });
+  });
+
+  it("rend null quand aucun compte ne répond aux critères", async () => {
+    userFindFirst.mockResolvedValue(null);
+
+    expect(
+      await findAccountForPasswordReset("inconnu@example.test"),
+    ).toBeNull();
+  });
+});
+
+describe("replacePendingPasswordResetToken", () => {
+  it("efface les jetons de réinitialisation en attente puis crée le nouveau, dans une transaction", async () => {
+    // Le précédent lien ne doit plus rien ouvrir : deux liens valides pour un
+    // compte, ce serait deux fenêtres d'une heure au lieu d'une.
+    await replacePendingPasswordResetToken({
+      userId: "user-1",
+      tokenHash: "b".repeat(64),
+      expiresAt: EXPIRE_LE,
+    });
+
+    expect(tokenDeleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", purpose: "password_reset", usedAt: null },
+    });
+    expect(tokenCreate).toHaveBeenCalledWith({
+      data: {
+        userId: "user-1",
+        tokenHash: "b".repeat(64),
+        purpose: "password_reset",
+        expiresAt: EXPIRE_LE,
+      },
+    });
+  });
+
+  it("ne touche pas aux jetons d'activation du compte", async () => {
+    await replacePendingPasswordResetToken({
+      userId: "user-1",
+      tokenHash: "b".repeat(64),
+      expiresAt: EXPIRE_LE,
+    });
+
+    expect(tokenDeleteMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ purpose: "email_verification" }),
+      }),
+    );
+  });
+});
+
+describe("findPasswordResetToken", () => {
+  function ligne(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "token-1",
+      userId: "user-1",
+      purpose: "password_reset",
+      expiresAt: EXPIRE_LE,
+      usedAt: null,
+      user: {
+        email: "camille@example.test",
+        firstname: "Camille",
+        lastname: "Durand",
+        isActive: true,
+        deletedAt: null,
+        authProviders: [{ provider: "local" }],
+      },
+      ...overrides,
+    };
+  }
+
+  it("cherche par hash et rend le jeton avec le contexte de la politique", async () => {
+    tokenFindUnique.mockResolvedValue(ligne());
+
+    const jeton = await findPasswordResetToken("c".repeat(64));
+
+    expect(tokenFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tokenHash: "c".repeat(64) } }),
+    );
+    expect(jeton).toEqual({
+      id: "token-1",
+      userId: "user-1",
+      expiresAt: EXPIRE_LE,
+      usedAt: null,
+      account: {
+        email: "camille@example.test",
+        firstname: "Camille",
+        lastname: "Durand",
+      },
+    });
+  });
+
+  it("traite un jeton d'activation comme inexistant", async () => {
+    // Un lien d'activation détourné vers l'écran de réinitialisation ne doit
+    // rien ouvrir : les deux usages n'ont ni le même TTL ni le même effet.
+    tokenFindUnique.mockResolvedValue(ligne({ purpose: "email_verification" }));
+
+    expect(await findPasswordResetToken("c".repeat(64))).toBeNull();
+  });
+
+  it("rend null quand le hash ne correspond à rien", async () => {
+    tokenFindUnique.mockResolvedValue(null);
+
+    expect(await findPasswordResetToken("c".repeat(64))).toBeNull();
+  });
+
+  it.each([
+    ["désactivé", { isActive: false }],
+    ["effacé", { deletedAt: new Date("2026-12-01T00:00:00.000Z") }],
+    ["sans mot de passe local", { authProviders: [] }],
+  ])(
+    "rend le jeton sans compte quand le compte est devenu %s",
+    async (_cas, surcharge) => {
+      // Le jeton a été émis quand le compte était éligible ; il ne doit plus
+      // rien ouvrir s'il ne l'est plus. L'action en fait « Lien invalide ».
+      const base = ligne();
+      tokenFindUnique.mockResolvedValue({
+        ...base,
+        user: { ...base.user, ...surcharge },
+      });
+
+      const jeton = await findPasswordResetToken("c".repeat(64));
+
+      expect(jeton?.account).toBeNull();
+    },
+  );
+});
+
+describe("resetPasswordWithToken", () => {
+  const ENTREE = {
+    tokenId: "token-1",
+    userId: "user-1",
+    passwordHash: "$argon2id$v=19$m=19456,t=2,p=1$sel$hash",
+    now: MAINTENANT,
+  };
+
+  beforeEach(() => {
+    tokenUpdateMany.mockResolvedValue({ count: 1 });
+    tokenDeleteMany.mockResolvedValue({ count: 0 });
+    userUpdateMany.mockResolvedValue({ count: 1 });
+    authProviderUpdateMany.mockResolvedValue({ count: 1 });
+    auditLogCreate.mockResolvedValue({});
+  });
+
+  it("consomme le jeton sous une garde qui revérifie usage, consommation et échéance", async () => {
+    // La lecture de l'action précède la transaction : un jeton consommé ou
+    // échu entre les deux doit perdre ICI, au niveau de la base.
+    await resetPasswordWithToken(ENTREE);
+
+    expect(tokenUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: "token-1",
+        userId: "user-1",
+        purpose: "password_reset",
+        usedAt: null,
+        expiresAt: { gt: MAINTENANT },
+      },
+      data: { usedAt: MAINTENANT },
+    });
+  });
+
+  it("efface les autres jetons de réinitialisation en attente du compte", async () => {
+    await resetPasswordWithToken(ENTREE);
+
+    expect(tokenDeleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", purpose: "password_reset", usedAt: null },
+    });
+  });
+
+  it("écrit le nouveau hash sur le provider local", async () => {
+    await resetPasswordWithToken(ENTREE);
+
+    expect(authProviderUpdateMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", provider: "local" },
+      data: { passwordHash: ENTREE.passwordHash },
+    });
+  });
+
+  it("révoque les sessions du compte à l'instant de la réinitialisation", async () => {
+    // ADR-018 §8 : tout jeton de session émis avant cette date est refusé à
+    // la lecture du compte.
+    await resetPasswordWithToken(ENTREE);
+
+    expect(userUpdateMany).toHaveBeenCalledWith({
+      where: { id: "user-1", isActive: true, deletedAt: null },
+      data: { sessionsRevokedAt: MAINTENANT },
+    });
+  });
+
+  it("journalise un UPDATE sur auth_providers, motif dans `details`, sans aucun hash", async () => {
+    await resetPasswordWithToken(ENTREE);
+
+    expect(auditLogCreate).toHaveBeenCalledTimes(1);
+    expect(auditLogCreate).toHaveBeenCalledWith({
+      data: {
+        entityType: "auth_providers",
+        entityId: "user-1",
+        action: "UPDATE",
+        actorId: "user-1",
+        details: { reason: "password_reset" },
+      },
+    });
+    expect(JSON.stringify(auditLogCreate.mock.calls)).not.toContain("argon2");
+  });
+
+  it("rend true quand tout est écrit", async () => {
+    expect(await resetPasswordWithToken(ENTREE)).toBe(true);
+  });
+
+  it("rend false et n'écrit rien d'autre quand la garde du jeton ne retient aucune ligne", async () => {
+    tokenUpdateMany.mockResolvedValue({ count: 0 });
+
+    expect(await resetPasswordWithToken(ENTREE)).toBe(false);
+    expect(authProviderUpdateMany).not.toHaveBeenCalled();
+    expect(userUpdateMany).not.toHaveBeenCalled();
+    expect(auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("rend false quand le compte n'est plus éligible, en annulant la transaction", async () => {
+    // Le jeton a déjà été marqué consommé dans la transaction : seule une
+    // levée l'annule. Rendre false sans lever laisserait un jeton brûlé et
+    // un mot de passe inchangé.
+    userUpdateMany.mockResolvedValue({ count: 0 });
+
+    expect(await resetPasswordWithToken(ENTREE)).toBe(false);
+    expect(auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("rend false quand le provider local a disparu, en annulant la transaction", async () => {
+    authProviderUpdateMany.mockResolvedValue({ count: 0 });
+
+    expect(await resetPasswordWithToken(ENTREE)).toBe(false);
+    expect(auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("laisse remonter une panne de base", async () => {
+    // Une panne n'est pas un refus : la déguiser en « lien déjà utilisé »
+    // enverrait la personne refaire une demande qui échouerait pareil.
+    authProviderUpdateMany.mockRejectedValue(new Error("connexion perdue"));
+
+    await expect(resetPasswordWithToken(ENTREE)).rejects.toThrow(
+      "connexion perdue",
+    );
   });
 });
