@@ -76,6 +76,12 @@ export function cheminAdminUtilisateur(id: string): string {
   return `/admin/utilisateurs/${id}`;
 }
 
+/// Fiche client - `US-CLIENT-MODIFIER` (T-B1-06), ouverte depuis le filtre
+/// « Clients » : la même ligne `users`, vue sans les rôles.
+export function cheminAdminClient(id: string): string {
+  return `/admin/utilisateurs/${id}/client`;
+}
+
 /// Filtre de rôle de la liste des utilisateurs.
 export const PARAM_ROLE = "role";
 

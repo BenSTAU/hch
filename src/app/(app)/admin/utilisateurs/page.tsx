@@ -9,6 +9,7 @@ import { MessageFlash } from "@/components/ui/flash-message";
 import { Pagination } from "@/components/ui/pagination";
 import { requireAdmin } from "@/lib/auth/permissions";
 import {
+  listClientsAdmin,
   listUtilisateursAdmin,
   lireUtilisateurAdmin,
 } from "@/lib/db/queries/users";
@@ -18,9 +19,12 @@ import {
   PARAM_PAGE,
   PARAM_RECHERCHE,
   PARAM_ROLE,
+  PARAM_SENS,
+  PARAM_TRI,
 } from "@/lib/routes";
-import { lireListeUtilisateurs } from "@/lib/validations/users";
+import { lireListeUtilisateurs, lireTriClients } from "@/lib/validations/users";
 
+import { ClientsTable } from "./_components/clients-table";
 import { UsersFilters } from "./_components/users-filters";
 import { UsersTable } from "./_components/users-table";
 
@@ -33,6 +37,8 @@ type Marqueurs = {
   modifie?: string;
   desactive?: string;
   reactive?: string;
+  /// Retour de la fiche client (T-B1-06).
+  client?: string;
   inchange?: string;
 };
 
@@ -48,6 +54,7 @@ async function messageConfirmation(parametres: Marqueurs): Promise<string> {
       modifie: parametres.modifie,
       desactive: parametres.desactive,
       reactive: parametres.reactive,
+      client: parametres.client,
     }).find(([, candidat]) => candidat !== undefined) ?? [];
   const identifiant = z.uuid().safeParse(valeur);
   if (cle === undefined || !identifiant.success) return "";
@@ -63,6 +70,9 @@ async function messageConfirmation(parametres: Marqueurs): Promise<string> {
       return `Compte de ${nom} désactivé`;
     case "reactive":
       return `Compte de ${nom} réactivé`;
+    case "client":
+      // `US-CLIENT-MODIFIER` §Cas nominal.
+      return `Fiche de ${nom} modifiée`;
     default:
       return `Compte de ${nom} modifié`;
   }
@@ -71,18 +81,32 @@ async function messageConfirmation(parametres: Marqueurs): Promise<string> {
 /// Écran « Utilisateurs » - `US-UTILISATEUR-LISTER`, maquette **A2**. Un seul
 /// écran pour les quatre US de gestion des comptes, filtrable par rôle
 /// (décision du 2026-11-09). `requireAdmin()` ici et dans chaque action.
+///
+/// Le filtre « Clients » (`US-CLIENT-LISTER`, T-B1-06) a sa propre liste : ses
+/// colonnes, son tri par nom ou par inscription, et ses lignes qui ouvrent la
+/// fiche client.
 export default async function AdminUtilisateursPage({
   searchParams,
 }: {
   searchParams: Promise<
-    Marqueurs & { page?: string; role?: string; q?: string }
+    Marqueurs & {
+      page?: string;
+      role?: string;
+      q?: string;
+      tri?: string;
+      sens?: string;
+    }
   >;
 }) {
   const [, parametres] = await Promise.all([requireAdmin(), searchParams]);
   const { role, page, recherche } = lireListeUtilisateurs(parametres);
+  const clients = role === "clients";
+  const tri = lireTriClients(parametres);
 
   const [liste, message] = await Promise.all([
-    listUtilisateursAdmin({ page, role, recherche }),
+    clients
+      ? listClientsAdmin({ page, recherche, ...tri })
+      : listUtilisateursAdmin({ page, role, recherche }),
     messageConfirmation(parametres),
   ]);
 
@@ -113,10 +137,23 @@ export default async function AdminUtilisateursPage({
 
       <MessageFlash message={message} />
 
-      <UsersFilters role={role} recherche={recherche} />
+      <UsersFilters
+        role={role}
+        recherche={recherche}
+        tri={clients ? tri : undefined}
+      />
 
       {liste.total > 0 ? (
-        <UsersTable utilisateurs={liste.utilisateurs} />
+        "clients" in liste ? (
+          <ClientsTable
+            clients={liste.clients}
+            tri={tri.tri}
+            sens={tri.sens}
+            filtres={filtres}
+          />
+        ) : (
+          <UsersTable utilisateurs={liste.utilisateurs} />
+        )
       ) : filtre ? (
         <EtatVide
           titre="Aucun compte ne correspond"
@@ -145,7 +182,11 @@ export default async function AdminUtilisateursPage({
         pages={liste.pages}
         base={CHEMIN_ADMIN_UTILISATEURS}
         cleParametrePage={PARAM_PAGE}
-        parametres={filtres}
+        parametres={
+          clients
+            ? { [PARAM_TRI]: tri.tri, [PARAM_SENS]: tri.sens, ...filtres }
+            : filtres
+        }
       />
     </>
   );

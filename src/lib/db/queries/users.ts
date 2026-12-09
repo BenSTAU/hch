@@ -6,7 +6,12 @@ import { champsModifies, detailsAudit, diffChamps } from "@/lib/audit/diff";
 import { writeAuditLog } from "@/lib/audit/log";
 import { normalizeEmail } from "@/lib/auth/email";
 import { verifyPassword } from "@/lib/auth/password";
-import { ROLE_ADMIN, ROLE_TECH, type Role } from "@/lib/auth/roles";
+import {
+  ROLE_ADMIN,
+  ROLE_CLIENT,
+  ROLE_TECH,
+  type Role,
+} from "@/lib/auth/roles";
 import { db } from "@/lib/db/client";
 import { empreinteFiche } from "@/lib/db/empreinte";
 import {
@@ -16,7 +21,12 @@ import {
 } from "@/lib/db/prisma-error";
 import { EMAIL_VERIFICATION_PURPOSE } from "@/lib/db/queries/auth";
 import { activationRateLimitKey, loginRateLimitKey } from "@/lib/rate-limit";
-import { FILTRES_ROLE, type FiltreRole } from "@/lib/validations/users";
+import {
+  FILTRES_ROLE,
+  type FiltreRole,
+  type SensTriClients,
+  type TriClients,
+} from "@/lib/validations/users";
 
 /// Valeurs de pseudonymisation, fixées par PLAN S2 §T6.
 ///
@@ -337,6 +347,21 @@ function gardeLigne(ligne: LigneCompte): Prisma.UserWhereInput {
 
 export const TAILLE_PAGE_UTILISATEURS = 10;
 
+/// Chaque mot cherché doit se trouver dans le prénom, le nom ou l'email. Le
+/// même prédicat pour tous les filtres de l'écran, « Clients » compris.
+function filtreRecherche(recherche: string): Prisma.UserWhereInput[] {
+  return recherche
+    .split(/\s+/)
+    .filter((mot) => mot !== "")
+    .map((mot) => ({
+      OR: [
+        { firstname: { contains: mot, mode: "insensitive" as const } },
+        { lastname: { contains: mot, mode: "insensitive" as const } },
+        { email: { contains: mot, mode: "insensitive" as const } },
+      ],
+    }));
+}
+
 export type PageUtilisateurs = {
   utilisateurs: UtilisateurAdmin[];
   page: number;
@@ -353,18 +378,11 @@ export async function listUtilisateursAdmin(params: {
   recherche: string;
 }): Promise<PageUtilisateurs> {
   const role = FILTRES_ROLE[params.role];
-  const mots = params.recherche.split(/\s+/).filter((mot) => mot !== "");
 
   const where: Prisma.UserWhereInput = {
     deletedAt: null,
     ...(role === null ? {} : { roles: { has: role } }),
-    AND: mots.map((mot) => ({
-      OR: [
-        { firstname: { contains: mot, mode: "insensitive" as const } },
-        { lastname: { contains: mot, mode: "insensitive" as const } },
-        { email: { contains: mot, mode: "insensitive" as const } },
-      ],
-    })),
+    AND: filtreRecherche(params.recherche),
   };
 
   // La pagination se compte sur la liste FILTRÉE (patron, pièce Pagination).
@@ -392,6 +410,193 @@ export async function lireUtilisateurAdmin(
   });
 
   return ligne ? versUtilisateurAdmin(ligne) : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Filtre « Clients » et fiche client - `US-CLIENT-LISTER`, `US-CLIENT-MODIFIER`
+// (T-B1-06). Même ligne `users` que la fiche du compte, vue sans les rôles.
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Les interventions qui comptent pour un client : planifiées, en cours,
+/// faites. Une annulation n'est pas une intervention reçue (plan validé de
+/// T-B1-06, point 1).
+const STATUTS_COMPTES_CLIENT = ["PLANNED", "IN_PROGRESS", "DONE"] as const;
+
+/// Ligne du filtre « Clients ». Sans jeton : la liste ne s'enregistre pas.
+export type ClientAdmin = {
+  id: string;
+  email: string;
+  firstname: string;
+  lastname: string;
+  phone: string | null;
+  /// `users.created_at` : pour un compte invité, la date de l'invitation.
+  inscritLe: Date;
+  nombreInterventions: number;
+  statut: StatutCompte;
+};
+
+export type PageClients = {
+  clients: ClientAdmin[];
+  page: number;
+  pages: number;
+  total: number;
+};
+
+function ordreClients(
+  tri: TriClients,
+  sens: SensTriClients,
+): Prisma.UserOrderByWithRelationInput[] {
+  switch (tri) {
+    case "nom":
+      return [{ lastname: sens }, { firstname: sens }, { id: "asc" }];
+    case "inscription":
+      return [{ createdAt: sens }, { id: "asc" }];
+  }
+}
+
+/// Liste paginée des clients non effacés, recherche et tri par l'URL.
+/// Le nombre d'interventions est celui où le compte est CLIENT, jamais
+/// technicien.
+export async function listClientsAdmin(params: {
+  page: number;
+  recherche: string;
+  tri: TriClients;
+  sens: SensTriClients;
+}): Promise<PageClients> {
+  const where: Prisma.UserWhereInput = {
+    deletedAt: null,
+    roles: { has: ROLE_CLIENT },
+    AND: filtreRecherche(params.recherche),
+  };
+
+  const total = await db.user.count({ where });
+  const pages = Math.max(1, Math.ceil(total / TAILLE_PAGE_UTILISATEURS));
+  const page = Math.min(Math.max(1, params.page), pages);
+
+  const lignes = await db.user.findMany({
+    where,
+    select: {
+      id: true,
+      email: true,
+      firstname: true,
+      lastname: true,
+      phone: true,
+      isActive: true,
+      emailVerifiedAt: true,
+      createdAt: true,
+      _count: {
+        select: {
+          interventionsAsClient: {
+            where: { status: { in: [...STATUTS_COMPTES_CLIENT] } },
+          },
+        },
+      },
+    },
+    orderBy: ordreClients(params.tri, params.sens),
+    skip: (page - 1) * TAILLE_PAGE_UTILISATEURS,
+    take: TAILLE_PAGE_UTILISATEURS,
+  });
+
+  return {
+    clients: lignes.map((ligne) => ({
+      id: ligne.id,
+      email: ligne.email,
+      firstname: ligne.firstname,
+      lastname: ligne.lastname,
+      phone: ligne.phone,
+      inscritLe: ligne.createdAt,
+      nombreInterventions: ligne._count.interventionsAsClient,
+      statut: statutCompte(ligne),
+    })),
+    page,
+    pages,
+    total,
+  };
+}
+
+/// Un compte non effacé qui porte `ROLE_CLIENT`. Le DTO et le jeton sont ceux
+/// de la fiche du compte (une seule fabrique) : un changement de rôle ou une
+/// désactivation par un autre administrateur périme aussi la fiche client.
+export async function lireClientAdmin(
+  id: string,
+): Promise<UtilisateurAdmin | null> {
+  const ligne = await db.user.findFirst({
+    where: { id, deletedAt: null, roles: { has: ROLE_CLIENT } },
+    select: SELECTION_ADMIN,
+  });
+
+  return ligne ? versUtilisateurAdmin(ligne) : null;
+}
+
+export type ResultatModificationClient =
+  | { ok: true; nom: string; changements: string[] }
+  | { ok: false; reason: "introuvable" | "perime" };
+
+/// Fiche client - `US-CLIENT-MODIFIER` : prénom, nom, téléphone, rien d'autre.
+/// Pas de garde de rôle ni de rendez-vous : elles portent sur les rôles, que
+/// cette fiche ne touche pas.
+export async function modifierClient(
+  entree: {
+    id: string;
+    version: string;
+    firstname: string;
+    lastname: string;
+    phone: string | null;
+  },
+  actorId: string,
+): Promise<ResultatModificationClient> {
+  return db.$transaction(async (tx) => {
+    const ligne = await tx.user.findFirst({
+      where: { id: entree.id, deletedAt: null, roles: { has: ROLE_CLIENT } },
+      select: SELECTION_ADMIN,
+    });
+    if (!ligne) return { ok: false, reason: "introuvable" };
+
+    const avant = versUtilisateurAdmin(ligne);
+    if (avant.version !== entree.version)
+      return { ok: false, reason: "perime" };
+
+    const diff = diffChamps(
+      {
+        firstname: avant.firstname,
+        lastname: avant.lastname,
+        phone: avant.phone,
+      },
+      {
+        firstname: entree.firstname,
+        lastname: entree.lastname,
+        phone: entree.phone,
+      },
+    );
+    const changements = champsModifies(diff);
+    const nom = `${entree.firstname} ${entree.lastname}`;
+
+    if (changements.length === 0) return { ok: true, nom, changements };
+
+    const data: Prisma.UserUpdateManyMutationInput = {};
+    if ("firstname" in diff) data.firstname = entree.firstname;
+    if ("lastname" in diff) data.lastname = entree.lastname;
+    if ("phone" in diff) data.phone = entree.phone;
+
+    const ecriture = await tx.user.updateMany({
+      where: gardeLigne(ligne),
+      data,
+    });
+    if (ecriture.count === 0) return { ok: false, reason: "perime" };
+
+    await writeAuditLog(
+      {
+        entityType: "users",
+        entityId: ligne.id,
+        action: "UPDATE",
+        actorId,
+        details: detailsAudit(diff),
+      },
+      tx,
+    );
+
+    return { ok: true, nom, changements };
+  });
 }
 
 export type ResultatInvitation =

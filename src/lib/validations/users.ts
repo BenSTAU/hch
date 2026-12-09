@@ -102,10 +102,22 @@ export const activiteUtilisateurSchema = z.object({
   actif: z.boolean(),
 });
 
+/// Fiche client - `US-CLIENT-MODIFIER` (T-B1-06). Ni email ni rôles : « il ne
+/// modifie ni l'email ni les rôles » (§Contexte). L'interdit tient ici, au
+/// schéma : une clé `roles` glissée dans la charge utile tombe au parsing.
+export const modifierClientSchema = z.object({
+  id: z.uuid(),
+  version: z.string().min(1),
+  firstname: nomField,
+  lastname: nomField,
+  phone: telephoneSchema,
+});
+
 export type InviterUtilisateurInput = z.infer<typeof inviterUtilisateurSchema>;
 export type ModifierUtilisateurInput = z.infer<
   typeof modifierUtilisateurSchema
 >;
+export type ModifierClientInput = z.infer<typeof modifierClientSchema>;
 export type ActiviteUtilisateurInput = z.infer<
   typeof activiteUtilisateurSchema
 >;
@@ -142,5 +154,26 @@ export function lireListeUtilisateurs(parametres: {
     role: estFiltreRole(parametres.role) ? parametres.role : "tous",
     page: Number.isInteger(page) && page > 0 ? page : 1,
     recherche: (parametres.q ?? "").trim().slice(0, LONGUEUR_RECHERCHE),
+  };
+}
+
+/// Les deux tris du filtre « Clients » (`US-CLIENT-LISTER` : « trier par nom
+/// ou par date d'inscription »). Les autres filtres n'en ont pas (note du
+/// 2026-12-09 de `US-UTILISATEUR-LISTER`).
+export const TRIS_CLIENTS = ["nom", "inscription"] as const;
+export type TriClients = (typeof TRIS_CLIENTS)[number];
+export type SensTriClients = "asc" | "desc";
+
+/// Lecture du tri. Un tri ou un sens inconnu retombe au défaut, le nom
+/// croissant : un tri inconnu passé à Prisma serait une injection de clé.
+export function lireTriClients(parametres: {
+  tri?: string | undefined;
+  sens?: string | undefined;
+}): { tri: TriClients; sens: SensTriClients } {
+  const tri = TRIS_CLIENTS.find((candidat) => candidat === parametres.tri);
+
+  return {
+    tri: tri ?? "nom",
+    sens: parametres.sens === "desc" ? "desc" : "asc",
   };
 }

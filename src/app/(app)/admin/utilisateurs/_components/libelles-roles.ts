@@ -19,3 +19,10 @@ export const LIBELLES_STATUT: Record<StatutCompte, string> = {
   desactive: "Désactivé",
   en_attente: "Activation en attente",
 };
+
+/// Variante du badge de statut, partagée par les deux tableaux de l'écran.
+export const VARIANTE_STATUT = {
+  actif: "secondary",
+  desactive: "outline",
+  en_attente: "outline",
+} as const satisfies Record<StatutCompte, string>;

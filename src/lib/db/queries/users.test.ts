@@ -133,8 +133,11 @@ vi.mock("@/lib/auth/password", () => ({
 const {
   changerActiviteUtilisateur,
   inviterUtilisateur,
+  lireClientAdmin,
   lireUtilisateurAdmin,
+  listClientsAdmin,
   listUtilisateursAdmin,
+  modifierClient,
   modifierUtilisateur,
   TAILLE_PAGE_UTILISATEURS,
   versUtilisateurAdmin,
@@ -1464,5 +1467,342 @@ describe("audit de l'invitation - ce que la trace porte", () => {
     // y recopier l'identité.
     expect(JSON.stringify(audit.data)).not.toContain("exemple.fr");
     expect(JSON.stringify(audit.data)).not.toContain("Garnier");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Filtre « Clients » et fiche client - `US-CLIENT-LISTER`, `US-CLIENT-MODIFIER`
+// (T-B1-06).
+// ─────────────────────────────────────────────────────────────────────────
+
+const INSCRIT_LE = new Date("2025-03-12T09:30:00.000Z");
+
+function ligneClient(
+  surcharge: Partial<LigneCompte> = {},
+  nombre = 0,
+): LigneCompte & {
+  createdAt: Date;
+  _count: { interventionsAsClient: number };
+} {
+  return {
+    ...ligne({ roles: ["ROLE_CLIENT"], ...surcharge }),
+    createdAt: INSCRIT_LE,
+    _count: { interventionsAsClient: nombre },
+  };
+}
+
+describe("listClientsAdmin - ce que le filtre « Clients » montre", () => {
+  beforeEach(() => {
+    dbUserCount.mockResolvedValue(0);
+    dbUserFindMany.mockResolvedValue([]);
+  });
+
+  function appel(): {
+    where: Record<string, unknown>;
+    select: Record<string, unknown>;
+    orderBy: unknown;
+    skip: number;
+    take: number;
+  } {
+    return dbUserFindMany.mock.calls[0]?.[0] as never;
+  }
+
+  const DEFAUT = { page: 1, recherche: "", tri: "nom", sens: "asc" } as const;
+
+  it("ne montre que les clients non effacés, comptés sur la liste filtrée", async () => {
+    dbUserCount.mockResolvedValue(1);
+    dbUserFindMany.mockResolvedValue([ligneClient()]);
+
+    await listClientsAdmin({ ...DEFAUT, recherche: "Garnier" });
+
+    expect(appel().where).toMatchObject({
+      deletedAt: null,
+      roles: { has: "ROLE_CLIENT" },
+      AND: [
+        {
+          OR: [
+            { firstname: { contains: "Garnier", mode: "insensitive" } },
+            { lastname: { contains: "Garnier", mode: "insensitive" } },
+            { email: { contains: "Garnier", mode: "insensitive" } },
+          ],
+        },
+      ],
+    });
+    expect(dbUserCount.mock.calls[0]?.[0]).toEqual({ where: appel().where });
+  });
+
+  it("compte les interventions du client hors annulées", async () => {
+    // Plan validé de T-B1-06, point 1 : planifiées, en cours et faites. Une
+    // annulation n'est pas une intervention reçue. Comme CLIENT seulement :
+    // les rendez-vous qu'un compte assure comme technicien n'y entrent pas.
+    await listClientsAdmin(DEFAUT);
+
+    expect(appel().select).toMatchObject({
+      createdAt: true,
+      _count: {
+        select: {
+          interventionsAsClient: {
+            where: { status: { in: ["PLANNED", "IN_PROGRESS", "DONE"] } },
+          },
+        },
+      },
+    });
+    expect(appel().select).not.toHaveProperty(
+      "_count.select.interventionsAsTech",
+    );
+  });
+
+  it("trie par nom, puis prénom, dans les deux sens", async () => {
+    await listClientsAdmin(DEFAUT);
+    expect(appel().orderBy).toEqual([
+      { lastname: "asc" },
+      { firstname: "asc" },
+      { id: "asc" },
+    ]);
+
+    dbUserFindMany.mockClear();
+    await listClientsAdmin({ ...DEFAUT, sens: "desc" });
+    expect(appel().orderBy).toEqual([
+      { lastname: "desc" },
+      { firstname: "desc" },
+      { id: "asc" },
+    ]);
+  });
+
+  it("trie par date d'inscription, dans les deux sens", async () => {
+    await listClientsAdmin({ ...DEFAUT, tri: "inscription" });
+    expect(appel().orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
+
+    dbUserFindMany.mockClear();
+    await listClientsAdmin({ ...DEFAUT, tri: "inscription", sens: "desc" });
+    expect(appel().orderBy).toEqual([{ createdAt: "desc" }, { id: "asc" }]);
+  });
+
+  it("pagine par dix et ramène une page hors bornes dans les bornes", async () => {
+    dbUserCount.mockResolvedValue(12);
+
+    const page = await listClientsAdmin({ ...DEFAUT, page: 99 });
+
+    expect(page).toMatchObject({ page: 2, pages: 2, total: 12 });
+    expect(appel()).toMatchObject({
+      skip: TAILLE_PAGE_UTILISATEURS,
+      take: TAILLE_PAGE_UTILISATEURS,
+    });
+  });
+
+  it("rend le DTO de la ligne : inscription, nombre et statut, sans jeton", async () => {
+    dbUserCount.mockResolvedValue(1);
+    dbUserFindMany.mockResolvedValue([
+      ligneClient({ isActive: false, emailVerifiedAt: null }, 3),
+    ]);
+
+    const page = await listClientsAdmin(DEFAUT);
+
+    expect(page.clients).toEqual([
+      {
+        id: CIBLE,
+        email: "ines.garnier@exemple.fr",
+        firstname: "Inès",
+        lastname: "Garnier",
+        phone: "+33612345678",
+        inscritLe: INSCRIT_LE,
+        nombreInterventions: 3,
+        statut: "en_attente",
+      },
+    ]);
+  });
+});
+
+describe("lireClientAdmin", () => {
+  it("ne lit qu'un compte vivant qui porte ROLE_CLIENT, avec le jeton du compte", async () => {
+    // Même fabrique que la fiche du compte : un changement de rôle ou une
+    // désactivation par un autre administrateur périme la fiche client.
+    const brute = ligne({ roles: ["ROLE_CLIENT", "ROLE_TECH"] });
+    dbUserFindFirst.mockResolvedValue(brute);
+
+    const fiche = await lireClientAdmin(CIBLE);
+
+    expect(dbUserFindFirst.mock.calls[0]?.[0]).toMatchObject({
+      where: { id: CIBLE, deletedAt: null, roles: { has: "ROLE_CLIENT" } },
+    });
+    expect(fiche).toEqual(versUtilisateurAdmin(brute));
+  });
+
+  it("rend null sur un compte inconnu, effacé ou qui n'est pas client", async () => {
+    dbUserFindFirst.mockResolvedValue(null);
+    expect(await lireClientAdmin(CIBLE)).toBeNull();
+  });
+});
+
+describe("modifierClient - ce qui empêche d'écrire", () => {
+  const CLIENT = ligne({ roles: ["ROLE_CLIENT"] });
+
+  function saisie(surcharge: Record<string, unknown> = {}) {
+    return {
+      id: CLIENT.id,
+      version: versUtilisateurAdmin(CLIENT).version,
+      firstname: CLIENT.firstname,
+      lastname: CLIENT.lastname,
+      phone: CLIENT.phone,
+      ...surcharge,
+    } as {
+      id: string;
+      version: string;
+      firstname: string;
+      lastname: string;
+      phone: string | null;
+    };
+  }
+
+  beforeEach(() => {
+    userFindFirst.mockResolvedValue(CLIENT);
+    userUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it("refuse un compte introuvable, effacé ou qui n'est pas client", async () => {
+    userFindFirst.mockResolvedValue(null);
+
+    const resultat = await modifierClient(
+      saisie({ firstname: "Ines" }),
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "introuvable" });
+    expect(userFindFirst.mock.calls[0]?.[0]).toMatchObject({
+      where: { id: CIBLE, deletedAt: null, roles: { has: "ROLE_CLIENT" } },
+    });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse une fiche ouverte sur une version périmée", async () => {
+    const resultat = await modifierClient(
+      saisie({ version: "autre-version", firstname: "Ines" }),
+      ADMIN_ACTEUR,
+    );
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("périme la fiche quand un autre administrateur a changé les rôles", async () => {
+    // Le jeton est celui du compte entier (patron : une seule fabrique par
+    // entité), rôles compris.
+    const ouverte = saisie({ firstname: "Ines" });
+    userFindFirst.mockResolvedValue(
+      ligne({ roles: ["ROLE_CLIENT", "ROLE_TECH"] }),
+    );
+
+    const resultat = await modifierClient(ouverte, ADMIN_ACTEUR);
+
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(ecritures()).toBe(0);
+  });
+
+  it("refuse quand la ligne a bougé entre la lecture et l'écriture", async () => {
+    userUpdateMany.mockResolvedValue({ count: 0 });
+
+    const resultat = await modifierClient(
+      saisie({ firstname: "Ines" }),
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({ ok: false, reason: "perime" });
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("n'écrit rien, audit compris, quand rien n'a changé", async () => {
+    const resultat = await modifierClient(saisie(), ADMIN_ACTEUR);
+
+    expect(resultat).toEqual({
+      ok: true,
+      nom: "Inès Garnier",
+      changements: [],
+    });
+    expect(ecritures()).toBe(0);
+  });
+});
+
+describe("modifierClient - ce qui est écrit", () => {
+  const CLIENT = ligne({ roles: ["ROLE_CLIENT", "ROLE_TECH"] });
+
+  beforeEach(() => {
+    userFindFirst.mockResolvedValue(CLIENT);
+    userUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it("n'écrit que les champs modifiés, jamais les rôles ni l'email, sous garde des valeurs lues", async () => {
+    const resultat = await modifierClient(
+      {
+        id: CLIENT.id,
+        version: versUtilisateurAdmin(CLIENT).version,
+        firstname: "Inès",
+        lastname: "Garnier-Roux",
+        phone: null,
+      },
+      ADMIN_ACTEUR,
+    );
+
+    expect(resultat).toEqual({
+      ok: true,
+      nom: "Inès Garnier-Roux",
+      changements: ["lastname", "phone"],
+    });
+
+    const appel = userUpdateMany.mock.calls[0]?.[0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    expect(appel.data).toEqual({ lastname: "Garnier-Roux", phone: null });
+    expect(appel.where).toMatchObject({
+      id: CIBLE,
+      deletedAt: null,
+      firstname: "Inès",
+      lastname: "Garnier",
+      phone: "+33612345678",
+      roles: { equals: ["ROLE_CLIENT", "ROLE_TECH"] },
+      isActive: true,
+    });
+  });
+
+  it("trace l'avant et l'après des seuls champs modifiés, dans la transaction", async () => {
+    await modifierClient(
+      {
+        id: CLIENT.id,
+        version: versUtilisateurAdmin(CLIENT).version,
+        firstname: "Inès",
+        lastname: "Garnier",
+        phone: "+33699887766",
+      },
+      ADMIN_ACTEUR,
+    );
+
+    const audit = auditCreate.mock.calls[0]?.[0] as {
+      data: Record<string, unknown>;
+    };
+    expect(audit.data).toMatchObject({
+      entityType: "users",
+      entityId: CIBLE,
+      action: "UPDATE",
+      actorId: ADMIN_ACTEUR,
+      details: { phone: { before: "+33612345678", after: "+33699887766" } },
+    });
+    expect(Object.keys(audit.data["details"] as object)).toEqual(["phone"]);
+    expect(commits).toEqual(["commit"]);
+  });
+
+  it("ne touche qu'aux comptes et au journal : aucune garde de rôle ni de rendez-vous", async () => {
+    // Les gardes de `US-UTILISATEUR-MODIFIER` portent sur les rôles, que la
+    // fiche client ne modifie pas.
+    await modifierClient(
+      {
+        id: CLIENT.id,
+        version: versUtilisateurAdmin(CLIENT).version,
+        firstname: "Ines",
+        lastname: "Garnier",
+        phone: "+33612345678",
+      },
+      ADMIN_ACTEUR,
+    );
+
+    expect(new Set(modelesTouches)).toEqual(new Set(["user", "auditLog"]));
   });
 });
