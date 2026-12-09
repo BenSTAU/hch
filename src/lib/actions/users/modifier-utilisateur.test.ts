@@ -127,6 +127,87 @@ describe("modifierUtilisateurAction, refus", () => {
   });
 });
 
+// ─────────────────────────────────────────────────────────────────────────
+// Ajouts de l'agent testeur (ADR-020 §3, axe « rôles ») : ce que la charge
+// utile peut porter. `validations/users.test.ts` éprouve le schéma seul ;
+// ici c'est la CHAÎNE action + schéma + relais, la seule que l'appelant
+// anonyme atteint - une Server Action exportée est un endpoint POST public
+// (ADR-006 v2), et rien ne garantit que le `roles` reçu vienne des cases.
+// ─────────────────────────────────────────────────────────────────────────
+describe("modifierUtilisateurAction, ce que `roles` peut porter", () => {
+  it("canonise l'ordre et les doublons avant d'atteindre la requête", async () => {
+    // La forme canonique est celle du jeton de version et de l'audit : si une
+    // charge utile pouvait écrire `["ROLE_TECH","ROLE_TECH"]`, le compte
+    // porterait un tableau dont l'empreinte ne se reproduirait plus, et la
+    // fiche serait périmée dès son premier enregistrement.
+    await modifierUtilisateurAction({
+      ...SAISIE,
+      roles: ["ROLE_TECH", "ROLE_ADMIN", "ROLE_TECH"],
+    }).catch(() => undefined);
+
+    expect(modifierUtilisateur).toHaveBeenCalledWith(
+      expect.objectContaining({ roles: ["ROLE_ADMIN", "ROLE_TECH"] }),
+      "admin-1",
+    );
+  });
+
+  it("n'appelle pas la requête quand un rôle est inconnu", async () => {
+    const resultat = await modifierUtilisateurAction({
+      ...SAISIE,
+      roles: ["ROLE_TECH", "ROLE_SUPERADMIN"],
+    }).catch(() => undefined);
+
+    expect(resultat?.validationErrors).toBeDefined();
+    expect(modifierUtilisateur).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("n'appelle pas la requête quand aucun rôle n'est coché", async () => {
+    // `US-UTILISATEUR-MODIFIER` §Cas d'erreur : « Au moins un rôle est requis,
+    // et rien n'est écrit ». Un compte sans rôle n'aurait plus d'espace.
+    const resultat = await modifierUtilisateurAction({
+      ...SAISIE,
+      roles: [],
+    }).catch(() => undefined);
+
+    expect(resultat?.validationErrors).toBeDefined();
+    expect(modifierUtilisateur).not.toHaveBeenCalled();
+  });
+
+  it("ne relaie ni email ni statut glissés dans la charge utile", async () => {
+    // L'email n'est pas modifiable par l'administrateur (§Contexte), et le
+    // statut a sa propre action et sa confirmation.
+    await modifierUtilisateurAction({
+      ...SAISIE,
+      email: "autre@exemple.fr",
+      isActive: false,
+    } as never).catch(() => undefined);
+
+    const [entree] = modifierUtilisateur.mock.calls[0] as [
+      Record<string, unknown>,
+    ];
+    expect(entree).not.toHaveProperty("email");
+    expect(entree).not.toHaveProperty("isActive");
+  });
+
+  it("ne laisse pas la charge utile désigner l'auteur de la modification", async () => {
+    // L'acteur de l'audit vient du contexte d'`adminActionClient`, pas du
+    // formulaire : sinon la trace de la Constitution §4.2 serait choisie par
+    // celui qu'elle doit désigner, et la garde « on ne se retire pas son rôle
+    // admin » se contournerait en se faisant passer pour quelqu'un d'autre.
+    await modifierUtilisateurAction({
+      ...SAISIE,
+      actorId: "admin-2",
+    } as never).catch(() => undefined);
+
+    expect(modifierUtilisateur).toHaveBeenCalledWith(
+      expect.anything(),
+      "admin-1",
+    );
+  });
+});
+
 describe("modifierUtilisateurAction, succès", () => {
   it("revalide puis redirige avec l'identifiant", async () => {
     await modifierUtilisateurAction(SAISIE).catch(() => undefined);

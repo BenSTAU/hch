@@ -12,6 +12,7 @@ const serverEnv = vi.fn();
 vi.mock("@/lib/env", () => ({ serverEnv }));
 
 const { invitationUrl, sendInvitationEmail } = await import("./invitation");
+const { CHEMIN_INVITATION } = await import("@/lib/routes");
 
 const JETON = "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkk";
 
@@ -28,6 +29,26 @@ describe("invitationUrl", () => {
   it("mène à l'écran d'invitation, en URL absolue, sans double barre oblique", () => {
     expect(invitationUrl(JETON)).toBe(
       `https://hch.glanford.eu/invitation?token=${JETON}`,
+    );
+  });
+
+  // Ajout de l'agent testeur : le chemin était épinglé en littéral des deux
+  // côtés (ici et dans `invitation.ts`), donc la correspondance entre le lien
+  // de l'email et la route tenait par convention. Un renommage de l'écran et
+  // de `CHEMIN_INVITATION` laisserait ce fichier vert et l'email en 404 - rien
+  // d'autre ne relie les deux, le jeton ne vivant que dans cette URL.
+  it("part du chemin déclaré de l'écran, pas d'un littéral parallèle", () => {
+    expect(invitationUrl(JETON)).toBe(
+      `https://hch.glanford.eu${CHEMIN_INVITATION}?token=${JETON}`,
+    );
+  });
+
+  it("encode un jeton qui porterait un caractère de query string", () => {
+    // `base64url` ne produit ni `+`, ni `/`, ni `=` - mais c'est une propriété
+    // du générateur, pas de cette fonction, et le jour où elle changerait le
+    // lien se couperait en silence au premier `&`.
+    expect(invitationUrl("a&b=c")).toBe(
+      `https://hch.glanford.eu${CHEMIN_INVITATION}?token=a%26b%3Dc`,
     );
   });
 });
