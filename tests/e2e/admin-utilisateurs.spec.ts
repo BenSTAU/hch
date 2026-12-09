@@ -202,6 +202,16 @@ test("la fiche modifie les rôles, sans toucher à l'email", async ({ page }) =>
     select: { roles: true, email: true },
   });
   expect(compte).toEqual({ roles: ["ROLE_CLIENT"], email: emailInvite });
+
+  // `US-UTILISATEUR-MODIFIER` §Cas nominal : l'audit porte l'avant et l'après,
+  // rôles compris (constat 7 de l'agent testeur : aucun oracle de bout en bout).
+  const trace = await db.auditLog.findFirstOrThrow({
+    where: { entityType: "users", entityId: idInvite, action: "UPDATE" },
+    select: { details: true },
+  });
+  expect(trace.details).toEqual({
+    roles: { before: ["ROLE_TECH"], after: ["ROLE_CLIENT"] },
+  });
 });
 
 test("la désactivation coupe une session ouverte à sa requête suivante", async ({
