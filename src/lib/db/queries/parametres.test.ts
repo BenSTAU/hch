@@ -101,6 +101,52 @@ describe("listAppSettings", () => {
       expect.objectContaining({ orderBy: { key: "asc" } }),
     );
   });
+
+  it("rend les horaires du lundi au dimanche, et non dans l'ordre alphabétique des clés", async () => {
+    // Défaut R-01 de la recette du bloc 1 : l'écran affichait vendredi, lundi,
+    // samedi, dimanche, jeudi, mardi, mercredi. Les lignes arrivent ici dans
+    // l'ordre que rend `orderBy: { key: "asc" }`.
+    const ligne = (key: string) => ({
+      key,
+      value: "",
+      valueType: "string",
+      description: null,
+      updatedAt: new Date("2026-08-05T10:00:00Z"),
+    });
+    findMany.mockResolvedValueOnce(
+      [
+        "business_hours.friday",
+        "business_hours.monday",
+        "business_hours.saturday",
+        "business_hours.sunday",
+        "business_hours.thursday",
+        "business_hours.tuesday",
+        "business_hours.wednesday",
+        "company.address",
+        "company.email",
+        "company.name",
+        "company.phone",
+        "company.siret",
+      ].map(ligne),
+    );
+
+    const lues = await listAppSettings();
+
+    expect(lues.map((setting) => setting.key)).toEqual([
+      "business_hours.monday",
+      "business_hours.tuesday",
+      "business_hours.wednesday",
+      "business_hours.thursday",
+      "business_hours.friday",
+      "business_hours.saturday",
+      "business_hours.sunday",
+      "company.address",
+      "company.email",
+      "company.name",
+      "company.phone",
+      "company.siret",
+    ]);
+  });
 });
 
 describe("updateAppSettings - cas nominal", () => {

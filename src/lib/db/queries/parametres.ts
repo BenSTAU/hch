@@ -49,9 +49,31 @@ export function jetonLigne(valeur: string | null): string {
   return empreinteValeur(valeur ?? "");
 }
 
-/// Tri par clé : la page est un formulaire, et des champs qui changent de
+/// Rang d'affichage de chaque clé d'horaires, lundi en tête. `JOURS_SEMAINE`
+/// suit `getUTCDay()`, dimanche en tête : décalé d'un cran.
+const RANG_HORAIRES = new Map<string, number>(
+  JOURS_SEMAINE.map((jour, indice) => [cleHoraires(jour), (indice + 6) % 7]),
+);
+
+/// Les lignes d'horaires échangent leurs places pour se suivre du lundi au
+/// dimanche ; toute autre ligne garde la sienne. Le tri par clé rendait
+/// vendredi avant lundi (défaut R-01 de la recette du bloc 1).
+function horairesDansLaSemaine<T extends { key: string }>(lignes: T[]): T[] {
+  const horaires = lignes
+    .filter((ligne) => RANG_HORAIRES.has(ligne.key))
+    .sort(
+      (a, b) =>
+        (RANG_HORAIRES.get(a.key) ?? 0) - (RANG_HORAIRES.get(b.key) ?? 0),
+    );
+  let suivante = 0;
+  return lignes.map((ligne) =>
+    RANG_HORAIRES.has(ligne.key) ? (horaires[suivante++] ?? ligne) : ligne,
+  );
+}
+
+/// Ordre fixe : la page est un formulaire, et des champs qui changent de
 /// place d'un rendu à l'autre sont un défaut d'utilisabilité autant qu'un test
-/// E2E instable.
+/// E2E instable. Tri par clé, sauf les horaires, du lundi au dimanche.
 ///
 /// **Fabrique unique du jeton**, comme `versAdmin` l'est pour les forfaits :
 /// celui que l'écran rend et celui que l'enregistrement recalcule doivent
@@ -69,7 +91,7 @@ export async function listAppSettings(): Promise<AppSettingRow[]> {
     orderBy: { key: "asc" },
   });
 
-  return lignes.map((ligne) => ({
+  return horairesDansLaSemaine(lignes).map((ligne) => ({
     ...ligne,
     version: jetonLigne(ligne.value),
   }));
