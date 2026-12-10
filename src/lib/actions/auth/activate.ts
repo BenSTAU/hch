@@ -103,11 +103,21 @@ export const resendActivation = actionClient
     // Décompté AVANT toute lecture de compte (PLAN S4 §11.2) : après, on
     // pourrait marteler l'action avec des adresses inconnues sans jamais
     // consommer de jeton.
+    //
+    // Une panne du quota (transaction expirée sous une rafale sur cette clé)
+    // vaut refus, comme dans `signup` et `password-reset` : remontée, elle
+    // rendrait une réponse que les autres issues n'ont pas.
     const verdict = await consumeRateLimit(
       activationRateLimitKey(email),
       ACTIVATION_RESEND_LIMIT,
       ACTIVATION_RESEND_WINDOW_MS,
-    );
+    ).catch((error: unknown) => {
+      console.error(
+        `[renvoi activation] quota illisible pour ${email} :`,
+        error,
+      );
+      return { allowed: false } as const;
+    });
 
     const compte = await findAccountForSignup(email);
 

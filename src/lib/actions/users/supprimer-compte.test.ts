@@ -16,6 +16,17 @@ vi.mock("@/lib/db/queries/users", () => ({
   pseudonymiserCompte: (args: unknown) => pseudonymiserCompte(args),
 }));
 
+// Le quota garde ses vraies constantes et sa vraie fonction de clé ; seules
+// ses fonctions d'accès sont remplacées, et le client Prisma neutralisé.
+vi.mock("@/lib/db/client", () => ({ db: {} }));
+const consumeLockout = vi.fn();
+const clearRateLimit = vi.fn();
+vi.mock("@/lib/rate-limit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rate-limit")>()),
+  consumeLockout: (...args: unknown[]) => consumeLockout(...args),
+  clearRateLimit: (...args: unknown[]) => clearRateLimit(...args),
+}));
+
 const destroySession = vi.fn();
 vi.mock("@/lib/auth/session", () => ({
   destroySession: () => destroySession(),
@@ -61,6 +72,7 @@ beforeEach(() => {
   });
   pseudonymiserCompte.mockResolvedValue({ ok: true });
   destroySession.mockResolvedValue(undefined);
+  consumeLockout.mockResolvedValue({ allowed: true });
 });
 
 describe("supprimerCompte", () => {
@@ -200,5 +212,125 @@ describe("supprimerCompte", () => {
     expect(pseudonymiserCompte).toHaveBeenCalledWith(
       expect.objectContaining({ motDePasse: "🚲".repeat(128) }),
     );
+  });
+});
+
+describe("supprimerCompte - plafond de tentatives (T-B1-08)", () => {
+  // Comme la connexion : 5 échecs, puis 10 minutes de blocage ferme. Une
+  // session volée ne doit pas offrir un essai de mot de passe illimité sur
+  // la seule mutation irréversible du produit.
+  const TROP_DE_TENTATIVES = "Trop de tentatives. Réessayez dans 10 minutes.";
+
+  it("réserve la tentative sur l'identifiant de session, AVANT le mot de passe", async () => {
+    await supprimerCompte({ motDePasse: "secret" }).catch(() => undefined);
+
+    expect(consumeLockout).toHaveBeenCalledWith(
+      `suppression:${CLIENT}`,
+      5,
+      10 * 60 * 1000,
+    );
+    expect(consumeLockout.mock.invocationCallOrder[0]).toBeLessThan(
+      pseudonymiserCompte.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("refuse la sixième tentative sans vérifier le mot de passe", async () => {
+    consumeLockout.mockResolvedValue({ allowed: false, retryAfterMs: 60_000 });
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(resultat?.data).toEqual({ ok: false, message: TROP_DE_TENTATIVES });
+    expect(pseudonymiserCompte).not.toHaveBeenCalled();
+    expect(destroySession).not.toHaveBeenCalled();
+  });
+
+  it("ne divulgue pas le délai restant", async () => {
+    consumeLockout.mockResolvedValue({ allowed: false, retryAfterMs: 421_000 });
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(JSON.stringify(resultat?.data)).not.toContain("421");
+  });
+
+  it("vaut refus quand le quota est en panne, sans vérifier le mot de passe", async () => {
+    consumeLockout.mockRejectedValue(
+      Object.assign(new Error("transaction"), { code: "P2028" }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(resultat?.serverError).toBeUndefined();
+    expect(resultat?.data).toEqual({ ok: false, message: TROP_DE_TENTATIVES });
+    expect(pseudonymiserCompte).not.toHaveBeenCalled();
+  });
+
+  it("efface le compteur quand le mot de passe était bon mais la suppression refusée", async () => {
+    // Le dernier administrateur a prouvé son mot de passe : ses refus ne
+    // doivent pas le mener au blocage, comme une connexion réussie efface le
+    // sien.
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "dernier_admin",
+    });
+
+    await supprimerCompte({ motDePasse: "secret" });
+
+    expect(clearRateLimit).toHaveBeenCalledWith(`suppression:${CLIENT}`);
+  });
+
+  it("garde le compteur sur un mauvais mot de passe", async () => {
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "mot_de_passe_invalide",
+    });
+
+    await supprimerCompte({ motDePasse: "faux" });
+
+    expect(clearRateLimit).not.toHaveBeenCalled();
+  });
+
+  // Ajouté par l'agent testeur de T-B1-08.
+  it("rend quand même le libellé du dernier administrateur si l'effacement échoue", async () => {
+    // L'effacement du compteur est un CONFORT (le titulaire a prouvé son mot
+    // de passe), le message est une OBLIGATION de l'US §Cas d'erreur. La même
+    // asymétrie est déjà tranchée dans `password-reset.ts:138-143`, où l'échec
+    // de `clearRateLimit` est journalisé et n'annule pas l'opération réussie.
+    // Ici il n'est pas gardé : une panne transitoire de la base transforme un
+    // refus nommé en « Une erreur est survenue », sur l'écran d'une action
+    // irréversible, et le dernier administrateur n'apprend pas pourquoi il est
+    // refusé.
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "dernier_admin",
+    });
+    clearRateLimit.mockRejectedValue(new Error("base indisponible"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(resultat?.serverError).toBeUndefined();
+    expect(resultat?.data?.message).toBe(
+      "Vous êtes le dernier administrateur - désignez un remplaçant avant de supprimer votre compte",
+    );
+  });
+
+  it("rend la tentative d'un compte sans mot de passe local, qui n'a rien à deviner", async () => {
+    // Un compte 100 % Google ne peut JAMAIS confirmer par mot de passe : les
+    // tentatives consommées ne protégeaient rien, et la sixième remplaçait le
+    // message qui dit quoi faire par « Trop de tentatives ». Constat 5 du
+    // testeur, tranché par Benjamin le 2026-12-10 : le compteur est effacé,
+    // comme pour le dernier administrateur. Oracle inversé par cette
+    // décision (règle du test rouge, cas 3) : il figeait le constat.
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "sans_mot_de_passe",
+    });
+
+    const resultat = await supprimerCompte({ motDePasse: "peu importe" });
+
+    expect(consumeLockout).toHaveBeenCalledTimes(1);
+    expect(clearRateLimit).toHaveBeenCalledWith(`suppression:${CLIENT}`);
+    expect(resultat?.data?.message).toMatch(/Contactez-nous/);
   });
 });

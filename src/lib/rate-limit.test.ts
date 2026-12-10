@@ -45,8 +45,11 @@ const {
   consumeRateLimit,
   loginRateLimitKey,
   passwordResetRateLimitKey,
-  peekLoginLockout,
-  recordRateLimitAttempt,
+  GEOCODAGE_LIMIT,
+  GEOCODAGE_WINDOW_MS,
+  consumeLockout,
+  geocodageRateLimitKey,
+  suppressionRateLimitKey,
 } = await import("./rate-limit");
 
 const MAINTENANT = new Date("2026-08-08T12:00:00.000Z");
@@ -114,24 +117,243 @@ describe("seuils", () => {
   });
 });
 
-// La connexion compte les tentatives ÉCHOUÉES (SPEC §298-300), et on ne sait
-// pas si l'authentification échoue avant de l'avoir tentée : d'où les deux
-// temps `peekLoginLockout` puis `recordRateLimitAttempt`, là où
-// `consumeRateLimit` lit et enregistre d'un seul geste.
+describe("suppression de compte", () => {
+  it("porte le compteur sur l'identifiant du compte, sous un préfixe propre", () => {
+    // L'appelant est authentifié : l'identifiant vient de la session et ne
+    // change pas, là où l'email changera au bloc 3.
+    expect(suppressionRateLimitKey("8c7d6e5f")).toBe("suppression:8c7d6e5f");
+    expect(suppressionRateLimitKey("8c7d6e5f")).not.toBe(
+      loginRateLimitKey("8c7d6e5f"),
+    );
+  });
+});
+
+describe("géocodage anonyme - clé par IP (PLAN S4 §11.1 amendé, T-B1-08)", () => {
+  // La seule surface publique sortante : `verifierAdresse` relaie la BAN
+  // pour un visiteur sans compte, donc sans email ni identifiant. L'IP est
+  // le seul discriminant, lue sur `X-Real-IP` que nginx écrase.
+
+  it("plafonne à 30 vérifications par 10 minutes", () => {
+    expect(GEOCODAGE_LIMIT).toBe(30);
+    expect(GEOCODAGE_WINDOW_MS).toBe(10 * 60 * 1000);
+  });
+
+  it("porte une IPv4 telle quelle", () => {
+    expect(geocodageRateLimitKey("203.0.113.7")).toBe("geocodage:203.0.113.7");
+  });
+
+  it("ramène une IPv6 à son /64, qu'un abonné fait tourner à volonté", () => {
+    // Un accès IPv6 reçoit en général un /64 entier : sans regroupement, le
+    // plafond se contournerait en changeant les 64 bits bas.
+    expect(geocodageRateLimitKey("2001:db8:1:2:3:4:5:6")).toBe(
+      "geocodage:2001:db8:1:2::/64",
+    );
+    expect(geocodageRateLimitKey("2001:DB8:1:2:ffff::1")).toBe(
+      "geocodage:2001:db8:1:2::/64",
+    );
+    expect(geocodageRateLimitKey("2001:0db8:0001:0002::")).toBe(
+      "geocodage:2001:db8:1:2::/64",
+    );
+    expect(geocodageRateLimitKey("2001:db8::1")).toBe(
+      "geocodage:2001:db8:0:0::/64",
+    );
+    expect(geocodageRateLimitKey("2001:db8:1:3::1")).not.toBe(
+      geocodageRateLimitKey("2001:db8:1:2::1"),
+    );
+  });
+
+  it("traite une IPv4 encapsulée en IPv6 comme l'IPv4", () => {
+    expect(geocodageRateLimitKey("::ffff:203.0.113.7")).toBe(
+      "geocodage:203.0.113.7",
+    );
+  });
+
+  it("retombe sur une clé partagée sans adresse exploitable", () => {
+    // En-tête absent : pas de nginx devant (dev, CI). Partagée plutôt
+    // qu'ouverte : une production mal configurée se verrait vite.
+    for (const valeur of [
+      null,
+      "",
+      "  ",
+      "pas une ip",
+      "203.0.113.7, 10.0.0.1",
+    ]) {
+      expect(geocodageRateLimitKey(valeur)).toBe("geocodage:sans-ip");
+    }
+  });
+
+  it("n'entre jamais dans l'espace de noms d'un usage de compte", () => {
+    const cle = geocodageRateLimitKey("203.0.113.7");
+    for (const prefixe of [
+      "login:",
+      "activation:",
+      "reset:",
+      "upload:",
+      "suppression:",
+    ]) {
+      expect(cle.startsWith(prefixe)).toBe(false);
+    }
+  });
+});
+
+// Ajouté par l'agent testeur de T-B1-08. `X-Real-IP` est une CHAÎNE de
+// l'extérieur : nginx est censé l'écraser, mais la fonction de clé est le seul
+// endroit du dépôt où cette chaîne est interprétée, et elle doit survivre à
+// n'importe quoi. Une exception ici remonterait en `serverError` et rendrait
+// une réponse que les autres chemins de `verifierAdresse` n'ont pas.
+describe("géocodage anonyme - en-tête hostile ou tordu", () => {
+  /// Formes valides, formes limites, formes invalides, et deux tentatives de
+  /// détournement de l'espace de noms des compteurs de compte.
+  const ENTETES = [
+    "203.0.113.7",
+    "  203.0.113.7  ",
+    "203.0.113.7%eth0",
+    "203.0.113.7\n",
+    "2001:db8:1:2::1",
+    "2001:DB8:1:2::1",
+    "fe80::1%eth0",
+    "fe80::1%25eth0",
+    "::",
+    "::1",
+    "0:0:0:0:0:0:0:0",
+    "1:2:3:4:5:6:7::",
+    "::ffff:0.0.0.0",
+    "::ffff:255.255.255.255",
+    "::ffff:1.2.3.4",
+    "::1.2.3.4",
+    "64:ff9b::1.2.3.4",
+    "2001:db8::1.2.3.4",
+    "1:2:3:4:5:6:1.2.3.4",
+    "1:2:3:4:5::1.2.3.4",
+    "999.999.999.999",
+    "2001:db8:::1",
+    "203.0.113.7, 10.0.0.1",
+    "login:victime@example.test",
+    "geocodage:203.0.113.7",
+    "sans-ip",
+    "%",
+    "%%",
+    "",
+    " ",
+    "x".repeat(5_000),
+  ] as const;
+
+  it("ne lève jamais, et rend toujours une clé du seul espace géocodage", () => {
+    for (const entete of ENTETES) {
+      const cle = geocodageRateLimitKey(entete);
+      expect(cle.startsWith("geocodage:")).toBe(true);
+      expect(cle).not.toContain("\n");
+    }
+    expect(geocodageRateLimitKey(null).startsWith("geocodage:")).toBe(true);
+  });
+
+  it("ne fabrique jamais la clé d'un compteur de compte", () => {
+    // Le seul séparateur entre les usages est le préfixe (PLAN S4 §11.1) : une
+    // IP qui produirait `login:…` offrirait à un anonyme le compteur d'un
+    // titulaire, donc son verrou de connexion.
+    for (const entete of [...ENTETES, null]) {
+      const cle = geocodageRateLimitKey(entete);
+      for (const prefixe of [
+        "login:",
+        "activation:",
+        "reset:",
+        "upload:",
+        "suppression:",
+      ]) {
+        expect(cle.startsWith(prefixe)).toBe(false);
+      }
+    }
+  });
+
+  it("donne la même clé à deux écritures du même /64", () => {
+    // Si la forme compressée et la forme longue donnaient deux clés, le plafond
+    // se contournerait en changeant de notation - nginx n'en écrit qu'une, mais
+    // rien dans le code ne le garantit.
+    const attendue = geocodageRateLimitKey("2001:db8:1:2::1");
+    for (const variante of [
+      "2001:0db8:0001:0002:0000:0000:0000:0001",
+      "2001:db8:1:2:0:0:0:1",
+      "2001:DB8:1:2::1",
+      "  2001:db8:1:2::1  ",
+      "2001:db8:1:2::1%eth0",
+      "2001:db8:1:2:ffff:ffff:ffff:ffff",
+    ]) {
+      expect(geocodageRateLimitKey(variante)).toBe(attendue);
+    }
+  });
+
+  it("ne confond pas deux /64 voisins, ni l'IPv4 avec l'IPv6 qui l'encapsule", () => {
+    const cles = new Set([
+      geocodageRateLimitKey("2001:db8:1:2::1"),
+      geocodageRateLimitKey("2001:db8:1:3::1"),
+      geocodageRateLimitKey("2001:db8:2:2::1"),
+      geocodageRateLimitKey("203.0.113.7"),
+      geocodageRateLimitKey("203.0.113.8"),
+      geocodageRateLimitKey("geocodage:sans-ip"),
+    ]);
+    expect(cles.size).toBe(6);
+    // L'IPv4 encapsulée en notation pointée rejoint bien sa propre IPv4.
+    expect(geocodageRateLimitKey("::ffff:203.0.113.7")).toBe(
+      geocodageRateLimitKey("203.0.113.7"),
+    );
+  });
+});
+
+// Régime FERME (SPEC §298-300) : la connexion et, depuis T-B1-08, la
+// suppression de compte. La tentative est RÉSERVÉE sous le verrou de la clé
+// avant la vérification du mot de passe, et le succès efface le compteur :
+// compter les tentatives revient alors à compter les échecs, sans la course
+// qui laissait une rafale passer avant le premier enregistrement.
 //
 // ⚠️ Le blocage est FERME et la fenêtre ne glisse pas : sous une fenêtre
 // glissante, une requête toutes les 3 minutes suffit à tenir indéfiniment le
 // verrou sur le compte d'un tiers.
-describe("peekLoginLockout - blocage ferme", () => {
-  it("autorise sous le seuil sans rien enregistrer", async () => {
+describe("consumeLockout - blocage ferme", () => {
+  it("autorise sous le seuil et réserve la tentative", async () => {
     findMany.mockResolvedValue([ilYA(10), ilYA(5)]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
     expect(verdict).toEqual({ allowed: true });
-    expect(create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith({
+      data: { key: "login:a@b.test", attemptedAt: MAINTENANT },
+    });
+  });
+
+  it("prend le verrou de la clé avant de lire le compteur", async () => {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
+      now: MAINTENANT,
+    });
+
+    const [gabarit, cle] = executeRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      string,
+    ];
+    expect(gabarit.join("?")).toContain("pg_advisory_xact_lock");
+    expect(cle).toBe("login:a@b.test");
+    expect(executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      findMany.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("réserve aussi après la remise à zéro d'un verrou expiré", async () => {
+    findMany.mockResolvedValue([
+      ilYA(24),
+      ilYA(20),
+      ilYA(16),
+      ilYA(14),
+      ilYA(10),
+    ]);
+
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
+      now: MAINTENANT,
+    });
+
+    expect(create).toHaveBeenCalledWith({
+      data: { key: "login:a@b.test", attemptedAt: MAINTENANT },
+    });
   });
 
   it("bloque au 5e échec et date l'échéance sur CET échec, pas sur le premier", async () => {
@@ -141,7 +363,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // verrou, et dure 10 minutes pleines quoi qu'il arrive ensuite.
     findMany.mockResolvedValue([ilYA(14), ilYA(10), ilYA(6), ilYA(3), ilYA(1)]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -151,7 +373,7 @@ describe("peekLoginLockout - blocage ferme", () => {
   it("n'enregistre rien même quand il refuse", async () => {
     findMany.mockResolvedValue([ilYA(14), ilYA(10), ilYA(6), ilYA(3), ilYA(1)]);
 
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -165,10 +387,10 @@ describe("peekLoginLockout - blocage ferme", () => {
     // verrou ouvert indéfiniment.
     findMany.mockResolvedValue([ilYA(14), ilYA(10), ilYA(6), ilYA(3), ilYA(1)]);
 
-    const sixieme = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const sixieme = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
-    const septieme = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const septieme = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: new Date(MAINTENANT.getTime() + 2 * 60_000),
     });
 
@@ -186,7 +408,7 @@ describe("peekLoginLockout - blocage ferme", () => {
       { attemptedAt: new Date(MAINTENANT.getTime() - (10 * 60_000 - 1_000)) },
     ]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -205,7 +427,7 @@ describe("peekLoginLockout - blocage ferme", () => {
       ilYA(10),
     ]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -234,7 +456,7 @@ describe("peekLoginLockout - blocage ferme", () => {
       ilYA(5),
     ]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -244,7 +466,7 @@ describe("peekLoginLockout - blocage ferme", () => {
   it("compte pour une chaîne qui ne désigne aucun compte", async () => {
     // PLAN S4 §11.2. C'est la propriété qui empêche « trop de tentatives » de
     // devenir un oracle d'existence : le helper ne consulte jamais `users`.
-    const verdict = await peekLoginLockout(
+    const verdict = await consumeLockout(
       "login:inconnu@example.test",
       5,
       10 * 60_000,
@@ -257,7 +479,7 @@ describe("peekLoginLockout - blocage ferme", () => {
   it("lit la clé sans borne de fenêtre, et laisse la purge des 24 h trancher", async () => {
     // Plus de borne `gte` : une ligne dans la table appartient au cycle
     // courant tant que le blocage n'a pas expiré, quel que soit son âge.
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -270,7 +492,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // Purger sur 10 min effacerait les lignes que le renvoi d'activation compte
     // encore sur 24 h, et un attaquant obtiendrait un quota de renvoi neuf en
     // soumettant une connexion.
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -285,7 +507,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // `take: limit`, en ordre croissant : la 5e ligne lue est l'échec qui arme
     // le verrou. La lecture est faite à chaque soumission, y compris par qui
     // martèle - sans borne, chaque refus coûterait de plus en plus cher.
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -299,7 +521,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // déni de service pour tous les autres.
     findMany.mockResolvedValue([ilYA(1), ilYA(2), ilYA(3), ilYA(4), ilYA(5)]);
 
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -359,25 +581,6 @@ describe("cloisonnement des usages", () => {
         }),
       }),
     );
-  });
-});
-
-describe("recordRateLimitAttempt", () => {
-  it("enregistre une tentative sur la clé", async () => {
-    await recordRateLimitAttempt("login:a@b.test", { now: MAINTENANT });
-
-    expect(create).toHaveBeenCalledWith({
-      data: { key: "login:a@b.test", attemptedAt: MAINTENANT },
-    });
-  });
-
-  it("ne relit pas la fenêtre pour enregistrer", async () => {
-    // L'appelant vient de la lire. Un second aller-retour se paierait dans le
-    // tunnel SSH, sur le chemin d'un utilisateur qui vient déjà d'attendre un
-    // bcrypt.
-    await recordRateLimitAttempt("login:a@b.test", { now: MAINTENANT });
-
-    expect(findMany).not.toHaveBeenCalled();
   });
 });
 

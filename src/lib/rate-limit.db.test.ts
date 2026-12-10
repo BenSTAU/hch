@@ -11,8 +11,9 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { db } from "@/lib/db/client";
+import { isPrismaError } from "@/lib/db/prisma-error";
 
-import { consumeRateLimit } from "./rate-limit";
+import { consumeLockout, consumeRateLimit } from "./rate-limit";
 
 if (!process.env["DATABASE_URL"]) {
   // Un test de base sauté en silence vaut moins que pas de test.
@@ -28,6 +29,27 @@ function cle(nom: string): string {
 
 async function lignes(key: string): Promise<number> {
   return db.rateLimit.count({ where: { key } });
+}
+
+/// Contrat de production d'une rafale sur une même clé : exactement autant
+/// d'appels autorisés que le plafond, les autres refusés ou rejetés en P2028
+/// (connexion non obtenue dans le délai de Prisma). Les Server Actions
+/// traitent ce rejet comme un refus ; seul le Route Handler de dépôt de
+/// photos le laisse remonter en 500. Combien de rejets, cela dépend du pool
+/// et de la latence, pas du code : seule leur nature est assertée.
+function verifierContratDeRafale(
+  issues: PromiseSettledResult<Awaited<ReturnType<typeof consumeRateLimit>>>[],
+  plafond = 3,
+): void {
+  const autorises = issues.filter(
+    (i) => i.status === "fulfilled" && i.value.allowed,
+  );
+  expect(autorises).toHaveLength(plafond);
+  for (const issue of issues) {
+    if (issue.status === "rejected") {
+      expect(isPrismaError(issue.reason, "P2028")).toBe(true);
+    }
+  }
 }
 
 afterAll(async () => {
@@ -86,13 +108,43 @@ describe("consumeRateLimit contre PostgreSQL", () => {
     // La course du point ouvert : sans verrou, plusieurs appels lisent tous
     // un compteur sous le plafond, puis inscrivent tous leur tentative.
     const key = cle("rafale");
-    const verdicts = await Promise.all(
+    const issues = await Promise.allSettled(
       Array.from({ length: 20 }, () => consumeRateLimit(key, 3, UNE_HEURE)),
     );
 
-    expect(verdicts.filter((v) => v.allowed)).toHaveLength(3);
+    verifierContratDeRafale(issues);
     expect(await lignes(key)).toBe(3);
   });
+
+  it("tient le plafond quand la rafale dépasse le délai d'ouverture des transactions", async () => {
+    // Le cas que le tunnel produisait au hasard de sa latence, rendu
+    // déterministe : une autre connexion tient la clé 2,5 s, au-delà des 2 s
+    // que Prisma accorde pour obtenir une connexion du pool.
+    const key = cle("rafale-tenue");
+    const autre = new PrismaClient();
+    let verrouPose: () => void = () => {};
+    const pose = new Promise<void>((resolve) => {
+      verrouPose = resolve;
+    });
+    const transactionTierce = autre.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        verrouPose();
+        await new Promise((r) => setTimeout(r, 2_500));
+      },
+      { timeout: 20_000 },
+    );
+
+    await pose;
+    const issues = await Promise.allSettled(
+      Array.from({ length: 20 }, () => consumeRateLimit(key, 3, UNE_HEURE)),
+    );
+    await transactionTierce;
+    await autre.$disconnect();
+
+    verifierContratDeRafale(issues);
+    expect(await lignes(key)).toBe(3);
+  }, 30_000);
 
   it("ne fait pas attendre une AUTRE clé (le verrou est porté par la clé)", async () => {
     // Miroir du test suivant, et le seul qui distingue un verrou PAR CLÉ d'un
@@ -173,4 +225,43 @@ describe("consumeRateLimit contre PostgreSQL", () => {
     await expect(appel).resolves.toEqual({ allowed: true });
     await autre.$disconnect();
   }, 30_000);
+});
+
+describe("consumeLockout contre PostgreSQL", () => {
+  const DIX_MINUTES = 10 * 60 * 1000;
+
+  it("ne réserve pas plus que le plafond sous vingt tentatives simultanées", async () => {
+    // La course de la connexion (T-B1-08) : lire le compteur, vérifier le mot
+    // de passe, PUIS inscrire l'échec laissait toute une rafale passer sous
+    // le plafond. La réservation sous verrou la borne à cinq.
+    const key = cle("verrou-ferme");
+    const issues = await Promise.allSettled(
+      Array.from({ length: 20 }, () => consumeLockout(key, 5, DIX_MINUTES)),
+    );
+
+    verifierContratDeRafale(issues, 5);
+    expect(await lignes(key)).toBe(5);
+  });
+
+  it("refuse la sixième tentative et date le verrou sur la cinquième", async () => {
+    const key = cle("verrou-sequentiel");
+    const verdicts = [];
+    for (let i = 0; i < 6; i += 1) {
+      verdicts.push(await consumeLockout(key, 5, DIX_MINUTES));
+    }
+
+    expect(verdicts.map((v) => v.allowed)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    const refus = verdicts[5];
+    if (refus?.allowed !== false) throw new Error("sixième non refusée");
+    expect(refus.retryAfterMs).toBeGreaterThan(DIX_MINUTES - 60_000);
+    expect(refus.retryAfterMs).toBeLessThanOrEqual(DIX_MINUTES);
+    expect(await lignes(key)).toBe(5);
+  });
 });

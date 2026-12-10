@@ -11,9 +11,8 @@ import {
   LOGIN_FAILURE_LIMIT,
   LOGIN_LOCKOUT_MS,
   clearRateLimit,
+  consumeLockout,
   loginRateLimitKey,
-  peekLoginLockout,
-  recordRateLimitAttempt,
 } from "@/lib/rate-limit";
 import { actionClient } from "@/lib/safe-action";
 import {
@@ -28,12 +27,19 @@ export const login = actionClient
     // 5 échecs par email, puis 10 minutes de blocage ferme (SPEC §298-300,
     // PLAN S4 §11.1). La clé compte pour toute chaîne tentée, compte ou non :
     // la sortie anticipée ne révèle donc rien d'autre que le martèlement.
+    //
+    // Tentative réservée AVANT le hachage, sous verrou : sans quoi une rafale
+    // simultanée passait toute entière sous le plafond (T-B1-08). Une panne
+    // du quota, rejet P2028 sous rafale, vaut refus sous la même réponse.
     const cle = loginRateLimitKey(email);
-    const quota = await peekLoginLockout(
+    const quota = await consumeLockout(
       cle,
       LOGIN_FAILURE_LIMIT,
       LOGIN_LOCKOUT_MS,
-    );
+    ).catch((error: unknown) => {
+      console.error(`[connexion] quota illisible pour ${email} :`, error);
+      return { allowed: false } as const;
+    });
 
     if (!quota.allowed) {
       // Le délai RESTANT ne traverse pas : à la seconde près, il daterait le
@@ -47,14 +53,21 @@ export const login = actionClient
     // Une seule branche d'échec, un seul message, un seul temps de réponse :
     // les quatre causes paient toutes un hachage (leurre `DECOY_HASH` de
     // `src/lib/auth/password.ts`). Anti-énumération, Constitution §4.2.
+    // La tentative est déjà inscrite : un échec n'a plus rien à écrire.
     if (!result.ok) {
-      await recordRateLimitAttempt(cle);
       return { error: LOGIN_REFUSED_MESSAGE };
     }
 
     // Purge sur succès : le compteur n'oublie pas au fil du temps, donc sans
-    // elle quatre erreurs de frappe resteraient armées indéfiniment.
-    await clearRateLimit(cle);
+    // elle quatre erreurs de frappe, plus cette tentative, resteraient
+    // armées indéfiniment.
+    // Au mieux : son échec ne doit pas refuser la connexion d'un titulaire
+    // qui vient de donner le bon mot de passe.
+    try {
+      await clearRateLimit(cle);
+    } catch (error) {
+      console.error(`[connexion] compteur non effacé pour ${email} :`, error);
+    }
 
     await createSession(result.user.id, result.user.roles);
 

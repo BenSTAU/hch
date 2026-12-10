@@ -95,6 +95,30 @@ test.describe("Pages légales - accessibles à tous", () => {
   });
 });
 
+test.describe("Mentions légales - l'hébergeur (LCEN)", () => {
+  test("nomme l'hébergeur avec sa raison sociale, son RCS et son siège", async ({
+    page,
+  }) => {
+    // Valeurs relevées sur la source officielle d'OVH, matérialisée dans
+    // `docs/external/ovh-mentions-legales.md` (T-B1-08). Le téléphone manque
+    // à cette source, il n'est donc pas asserté.
+    await page.goto("/mentions-legales");
+
+    const hebergement = page.getByRole("region", {
+      name: "Article 2 : hébergement",
+    });
+    await expect(
+      hebergement.getByText(/^OVH SAS, au capital de 50 000 000 €$/),
+    ).toBeVisible();
+    await expect(
+      hebergement.getByText(/RCS Lille Métropole 424 761 419/),
+    ).toBeVisible();
+    await expect(
+      hebergement.getByText(/2 rue Kellermann, 59100 Roubaix, France/),
+    ).toBeVisible();
+  });
+});
+
 test.describe("Mentions légales - le contenu vient de la base", () => {
   test("affiche la raison sociale et le SIRET tenus par l'administrateur", async ({
     page,
@@ -161,6 +185,30 @@ test.describe("Politique de confidentialité - ce qu'elle déclare", () => {
     // Le fond de carte, PAS le géocodage : celui-ci passe par la BAN, service
     // public français, sans clé et sans transfert hors UE.
     await expect(destinataires).not.toContainText("géocodage");
+  });
+
+  test("déclare l'adresse IP du géocodage, sa finalité et sa durée", async ({
+    page,
+  }) => {
+    // T-B1-08 : `verifierAdresse` est plafonnée par IP, et la clé du quota
+    // garde cette IP jusqu'à la purge des 24 h. Une donnée stockée et non
+    // déclarée est une omission de l'article 13 du RGPD.
+    await page.goto("/politique-confidentialite");
+
+    await expect(
+      page.getByRole("region", { name: "Données collectées" }),
+    ).toContainText("l'adresse IP de votre connexion");
+    await expect(
+      page.getByRole("region", { name: "Finalités et base légale" }),
+    ).toContainText("Prévenir les abus du service de vérification d'adresse");
+    const conservation = page.getByRole("region", {
+      name: "Durées de conservation",
+    });
+    await expect(conservation).toContainText("adresse IP");
+    await expect(conservation).toContainText("24 heures");
+    // La purge n'est pas planifiée : promettre un « au plus tard » serait
+    // sur-déclarer ce que le code garantit.
+    await expect(conservation).not.toContainText(/au plus tard/i);
   });
 
   test("mène à la suppression de compte depuis la section Vos droits", async ({

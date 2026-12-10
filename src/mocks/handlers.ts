@@ -8,11 +8,12 @@ import { BAN_SEARCH_URL } from "@/lib/geo/ban";
 /// et c'est bien le cas qu'ADR-014 §2 réservait à MSW : `vi.mock(fetch)` ne
 /// couvre pas une frontière réseau, il remplace une fonction.
 ///
-/// Combinés à `onUnhandledRequest: "error"` (`vitest.setup.ts:24`), ces
+/// Combinés à `onUnhandledRequest: "error"` (`vitest.setup.ts:39`), ces
 /// handlers laissent toujours échouer tout appel sortant non déclaré.
 ///
-/// Playwright ne s'en sert pas : ses deux jeux tapent des URL réelles, et le
-/// seul test d'adresse qu'il porte interroge PostGIS, pas la BAN.
+/// Playwright n'en monte pas les handlers, mais en importe les fixtures
+/// (`entiteBan`, `ADRESSE_DEMO`) pour ses `page.route()` : la donnée de mock
+/// est partagée, pas le mécanisme d'interception.
 
 /// Fabrique une entité GeoJSON au format BAN.
 ///

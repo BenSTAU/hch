@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { ADRESSE_DEMO, entiteBan } from "../../src/mocks/handlers";
+import { poserIpDeTest } from "../support/ip-de-test";
 
 /// Barre d'actions basse du tunnel, au format téléphone - DoD T-V3-09.
 ///
@@ -47,8 +48,9 @@ function barre(page: Page) {
   return page.locator("div.fixed.inset-x-0.bottom-0");
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, baseURL }) => {
   await page.setViewportSize(TELEPHONE);
+  await poserIpDeTest(page, baseURL);
   await mockerBan(page);
 });
 

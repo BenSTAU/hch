@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { ADRESSE_DEMO, entiteBan } from "../../src/mocks/handlers";
 import { creerClientActive, seConnecterClient } from "../support/compte-client";
+import { poserIpDeTest } from "../support/ip-de-test";
 
 /// `GP-02 reserver-intervention` — golden path d'ADR-014 §5.
 ///
@@ -39,6 +40,11 @@ async function choisirForfait(page: Page, nom: RegExp): Promise<void> {
   await page.locator("label", { hasText: nom }).click();
   await expect(page.getByRole("radio", { name: nom })).toBeChecked();
 }
+
+// Une IP par test : `verifierAdresse` est plafonnée par IP (T-B1-08).
+test.beforeEach(async ({ page, baseURL }) => {
+  await poserIpDeTest(page, baseURL);
+});
 
 const URL_BAN = "https://data.geopf.fr/geocodage/search/**";
 
