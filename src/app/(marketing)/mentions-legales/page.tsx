@@ -37,7 +37,7 @@ export default async function MentionsLegalesPage() {
     <PageLegale
       titre="Mentions légales"
       chemin={CHEMIN_MENTIONS_LEGALES}
-      miseAJour="11 août 2026"
+      miseAJour="10 décembre 2026"
       sommaire={SOMMAIRE}
       societe={societe}
     >
@@ -88,16 +88,24 @@ export default async function MentionsLegalesPage() {
       </SectionLegale>
 
       <SectionLegale id="hebergement" titre="Article 2 : hébergement">
-        {/* L'identité de l'hébergeur est exacte : la pile tourne sur un VPS OVH
-            (PLAN S3). Les coordonnées postales complètes exigées par la LCEN
-            restent à compléter, arbitrage de Benjamin du 2026-08-11 (« on verra
-            plus tard ») - déclaré en DoD ouverte dans la PR plutôt qu'inventé
-            ici. */}
+        {/* Relevé sur la source officielle d'OVH le 2026-12-10, cf.
+            `docs/external/ovh-mentions-legales.md`. Le téléphone exigé par
+            la LCEN n'y figure pas : absent ici plutôt qu'inventé. */}
         <p>
           Le site est hébergé sur un serveur privé virtuel fourni par OVH SAS,
           société de droit français. Les serveurs et les données sont situés en
           France.
         </p>
+        <dl className="mt-4 grid gap-x-6 gap-y-2 sm:grid-cols-[max-content_1fr]">
+          <dt className="font-semibold text-foreground">Raison sociale</dt>
+          <dd>OVH SAS, au capital de 50 000 000 €</dd>
+
+          <dt className="font-semibold text-foreground">Immatriculation</dt>
+          <dd>RCS Lille Métropole 424 761 419 00045</dd>
+
+          <dt className="font-semibold text-foreground">Siège social</dt>
+          <dd>2 rue Kellermann, 59100 Roubaix, France</dd>
+        </dl>
       </SectionLegale>
 
       <SectionLegale
