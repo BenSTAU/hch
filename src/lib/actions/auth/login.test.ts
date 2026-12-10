@@ -44,14 +44,11 @@ vi.mock("@/lib/db/client", () => ({ db: {} }));
 // Le quota vit dans son propre module (`src/lib/rate-limit.ts`, PLAN S4 §11) et
 // il est testé là-bas. Ici, ce qui compte est l'ORCHESTRATION : quand il est
 // lu, quand il est alimenté, et ce que l'action fait de son verdict.
-const peekLoginLockout = vi.fn();
-const recordRateLimitAttempt = vi.fn();
+const consumeLockout = vi.fn();
 const clearRateLimit = vi.fn();
 vi.mock("@/lib/rate-limit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/rate-limit")>()),
-  peekLoginLockout: (...args: unknown[]) => peekLoginLockout(...args),
-  recordRateLimitAttempt: (...args: unknown[]) =>
-    recordRateLimitAttempt(...args),
+  consumeLockout: (...args: unknown[]) => consumeLockout(...args),
   clearRateLimit: (...args: unknown[]) => clearRateLimit(...args),
 }));
 
@@ -84,7 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // Quota disponible par défaut : les tests qui ne parlent pas du plafond ne
   // doivent pas dépendre de son état.
-  peekLoginLockout.mockResolvedValue({ allowed: true });
+  consumeLockout.mockResolvedValue({ allowed: true });
 });
 
 describe("login - refus", () => {
@@ -202,7 +199,7 @@ describe("login - audit de connexion", () => {
   });
 
   it("ne trace rien quand le plafond d'échecs ferme la porte", async () => {
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 60_000,
     });
@@ -420,7 +417,7 @@ describe("login - plafond d'échecs", () => {
   // l'exception écrite de la règle du test rouge, tracée dans la PR.
 
   it("refuse la 6ᵉ tentative sans même vérifier le mot de passe", async () => {
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 120_000,
     });
@@ -435,7 +432,7 @@ describe("login - plafond d'échecs", () => {
   it("signale le blocage au formulaire, pour qu'il puisse fermer la porte", async () => {
     // « bloqué front ET serveur » (SPEC §287). Le serveur refuse ; le drapeau
     // est ce qui permet au formulaire de ne pas laisser marteler le bouton.
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 120_000,
     });
@@ -450,35 +447,47 @@ describe("login - plafond d'échecs", () => {
 
     await login({ ...CREDENTIALS, email: "Admin@HomeCyclHome.FR" });
 
-    expect(peekLoginLockout).toHaveBeenCalledWith(
+    expect(consumeLockout).toHaveBeenCalledWith(
       "login:admin@homecyclhome.fr",
       5,
       10 * 60 * 1000,
     );
   });
 
-  it("enregistre une tentative APRÈS un échec, pas avant", async () => {
-    // Décompter à l'entrée ferait tomber le plafond sur les connexions
-    // réussies : cinq connexions légitimes d'affilée, un technicien qui change
-    // d'appareil, et le compte se ferme.
+  it("réserve la tentative AVANT de vérifier le mot de passe", async () => {
+    // T-B1-08 : enregistrer l'échec APRÈS le hachage laissait une rafale de
+    // requêtes simultanées lire toutes un compteur sous le plafond. La
+    // réservation sous verrou la borne ; le succès efface le compteur
+    // (test suivant), donc cinq connexions légitimes d'affilée ne ferment rien.
     authenticateWithPassword.mockResolvedValue({ ok: false });
 
     await login(CREDENTIALS);
 
-    expect(recordRateLimitAttempt).toHaveBeenCalledWith(
-      "login:admin@homecyclhome.fr",
+    expect(consumeLockout).toHaveBeenCalledTimes(1);
+    expect(consumeLockout.mock.invocationCallOrder[0]).toBeLessThan(
+      authenticateWithPassword.mock.invocationCallOrder[0]!,
     );
   });
 
-  it("n'enregistre rien quand la tentative est déjà refusée par le plafond", async () => {
-    peekLoginLockout.mockResolvedValue({
-      allowed: false,
-      retryAfterMs: 120_000,
+  it("vaut refus, sous la réponse du blocage, quand le quota est en panne", async () => {
+    // Une rafale sur une même clé peut rejeter la transaction du quota
+    // (P2028). La clé compte pour toute chaîne tentée, donc cette issue ne dit
+    // rien de l'existence du compte ; remontée, elle rendrait l'erreur
+    // générique, une réponse que les autres chemins n'ont pas.
+    consumeLockout.mockRejectedValue(
+      Object.assign(new Error("transaction"), { code: "P2028" }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const result = await login(CREDENTIALS);
+
+    expect(result?.serverError).toBeUndefined();
+    expect(result?.data).toEqual({
+      error: LOGIN_RATE_LIMITED_MESSAGE,
+      blocked: true,
     });
-
-    await login(CREDENTIALS);
-
-    expect(recordRateLimitAttempt).not.toHaveBeenCalled();
+    expect(authenticateWithPassword).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
   });
 
   it("purge le compteur après une connexion réussie", async () => {
@@ -493,7 +502,6 @@ describe("login - plafond d'échecs", () => {
     await login(CREDENTIALS).catch(() => undefined);
 
     expect(clearRateLimit).toHaveBeenCalledWith("login:admin@homecyclhome.fr");
-    expect(recordRateLimitAttempt).not.toHaveBeenCalled();
   });
 
   it("compte pour un email qui ne correspond à aucun compte", async () => {
@@ -504,18 +512,15 @@ describe("login - plafond d'échecs", () => {
 
     await login({ email: "personne@example.test", password: "peu-importe" });
 
-    expect(peekLoginLockout).toHaveBeenCalledWith(
+    expect(consumeLockout).toHaveBeenCalledWith(
       "login:personne@example.test",
       5,
       10 * 60 * 1000,
     );
-    expect(recordRateLimitAttempt).toHaveBeenCalledWith(
-      "login:personne@example.test",
-    );
   });
 
   it("affiche le même blocage que le compte existe ou non", async () => {
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 120_000,
     });
@@ -533,7 +538,7 @@ describe("login - plafond d'échecs", () => {
     // Le message porte la durée du verrou, une CONSTANTE identique pour tout le
     // monde. Le délai restant, lui, ne doit pas traverser : à la seconde près,
     // il daterait le 5e échec, donc l'activité d'un tiers sur cette adresse.
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 421_000,
     });
@@ -551,9 +556,8 @@ describe("login - plafond d'échecs", () => {
     // `admin@…` ouvriraient trois compteurs de cinq tentatives pour un seul
     // compte - quinze essais au lieu de cinq, sans rien de plus qu'un clavier.
     //
-    // Le test existant vérifie la LECTURE du quota sur la clé normalisée ;
-    // celui-ci vérifie l'ÉCRITURE, qui est ce qui fait effectivement monter le
-    // compteur.
+    // Le test existant vérifie la clé sur une saisie ; celui-ci vérifie que
+    // trois variantes de casse alimentent le MÊME compteur.
     authenticateWithPassword.mockResolvedValue({ ok: false });
 
     for (const saisie of [
@@ -564,7 +568,7 @@ describe("login - plafond d'échecs", () => {
       await login({ email: saisie, password: "peu-importe" });
     }
 
-    const cles = recordRateLimitAttempt.mock.calls.map(([cle]) => cle);
+    const cles = consumeLockout.mock.calls.map(([cle]) => cle);
     expect(new Set(cles)).toEqual(new Set(["login:admin@homecyclhome.fr"]));
   });
 
@@ -575,7 +579,7 @@ describe("login - plafond d'échecs", () => {
     // connexion à son titulaire, y compris avec le bon mot de passe. C'est le
     // coût d'un plafond par email, et c'est ce que la SPEC demande. L'amendement
     // du 2026-08-09 ne le supprime pas, il le BORNE à 10 minutes.
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 120_000,
     });
@@ -598,7 +602,7 @@ describe("login - plafond d'échecs", () => {
     // Sans cette garde, un lien `?next=…` transformerait l'écran de connexion
     // en redirecteur utilisable SANS aucun identifiant, simplement en saturant
     // d'abord le compteur d'une adresse quelconque.
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 120_000,
     });
@@ -654,7 +658,7 @@ describe("loginFormAction - adaptateur de formulaire", () => {
   });
 
   it("propage le drapeau de blocage jusqu'au formulaire", async () => {
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 120_000,
     });
@@ -696,7 +700,7 @@ describe("loginFormAction - adaptateur de formulaire", () => {
     expect(authenticateWithPassword).not.toHaveBeenCalled();
     // Une saisie invalide n'est pas une tentative : elle ne doit pas consommer
     // le quota de quelqu'un d'autre.
-    expect(recordRateLimitAttempt).not.toHaveBeenCalled();
+    expect(consumeLockout).not.toHaveBeenCalled();
   });
 
   it("ne réfléchit jamais le mot de passe soumis dans l'état rendu", async () => {
@@ -770,7 +774,7 @@ describe("loginFormAction - adaptateur de formulaire", () => {
     // endpoint POST public : un appelant direct en fournit ce qu'il veut. Un
     // code qui s'y fierait - pour lever un blocage, par exemple - offrirait le
     // contournement du plafond au premier `curl` venu.
-    peekLoginLockout.mockResolvedValue({
+    consumeLockout.mockResolvedValue({
       allowed: false,
       retryAfterMs: 120_000,
     });

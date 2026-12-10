@@ -16,6 +16,17 @@ vi.mock("@/lib/db/queries/users", () => ({
   pseudonymiserCompte: (args: unknown) => pseudonymiserCompte(args),
 }));
 
+// Le quota garde ses vraies constantes et sa vraie fonction de clé ; seules
+// ses fonctions d'accès sont remplacées, et le client Prisma neutralisé.
+vi.mock("@/lib/db/client", () => ({ db: {} }));
+const consumeLockout = vi.fn();
+const clearRateLimit = vi.fn();
+vi.mock("@/lib/rate-limit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rate-limit")>()),
+  consumeLockout: (...args: unknown[]) => consumeLockout(...args),
+  clearRateLimit: (...args: unknown[]) => clearRateLimit(...args),
+}));
+
 const destroySession = vi.fn();
 vi.mock("@/lib/auth/session", () => ({
   destroySession: () => destroySession(),
@@ -61,6 +72,7 @@ beforeEach(() => {
   });
   pseudonymiserCompte.mockResolvedValue({ ok: true });
   destroySession.mockResolvedValue(undefined);
+  consumeLockout.mockResolvedValue({ allowed: true });
 });
 
 describe("supprimerCompte", () => {
@@ -200,5 +212,81 @@ describe("supprimerCompte", () => {
     expect(pseudonymiserCompte).toHaveBeenCalledWith(
       expect.objectContaining({ motDePasse: "🚲".repeat(128) }),
     );
+  });
+});
+
+describe("supprimerCompte - plafond de tentatives (T-B1-08)", () => {
+  // Comme la connexion : 5 échecs, puis 10 minutes de blocage ferme. Une
+  // session volée ne doit pas offrir un essai de mot de passe illimité sur
+  // la seule mutation irréversible du produit.
+  const TROP_DE_TENTATIVES = "Trop de tentatives. Réessayez dans 10 minutes.";
+
+  it("réserve la tentative sur l'identifiant de session, AVANT le mot de passe", async () => {
+    await supprimerCompte({ motDePasse: "secret" }).catch(() => undefined);
+
+    expect(consumeLockout).toHaveBeenCalledWith(
+      `suppression:${CLIENT}`,
+      5,
+      10 * 60 * 1000,
+    );
+    expect(consumeLockout.mock.invocationCallOrder[0]).toBeLessThan(
+      pseudonymiserCompte.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("refuse la sixième tentative sans vérifier le mot de passe", async () => {
+    consumeLockout.mockResolvedValue({ allowed: false, retryAfterMs: 60_000 });
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(resultat?.data).toEqual({ ok: false, message: TROP_DE_TENTATIVES });
+    expect(pseudonymiserCompte).not.toHaveBeenCalled();
+    expect(destroySession).not.toHaveBeenCalled();
+  });
+
+  it("ne divulgue pas le délai restant", async () => {
+    consumeLockout.mockResolvedValue({ allowed: false, retryAfterMs: 421_000 });
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(JSON.stringify(resultat?.data)).not.toContain("421");
+  });
+
+  it("vaut refus quand le quota est en panne, sans vérifier le mot de passe", async () => {
+    consumeLockout.mockRejectedValue(
+      Object.assign(new Error("transaction"), { code: "P2028" }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(resultat?.serverError).toBeUndefined();
+    expect(resultat?.data).toEqual({ ok: false, message: TROP_DE_TENTATIVES });
+    expect(pseudonymiserCompte).not.toHaveBeenCalled();
+  });
+
+  it("efface le compteur quand le mot de passe était bon mais la suppression refusée", async () => {
+    // Le dernier administrateur a prouvé son mot de passe : ses refus ne
+    // doivent pas le mener au blocage, comme une connexion réussie efface le
+    // sien.
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "dernier_admin",
+    });
+
+    await supprimerCompte({ motDePasse: "secret" });
+
+    expect(clearRateLimit).toHaveBeenCalledWith(`suppression:${CLIENT}`);
+  });
+
+  it("garde le compteur sur un mauvais mot de passe", async () => {
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "mot_de_passe_invalide",
+    });
+
+    await supprimerCompte({ motDePasse: "faux" });
+
+    expect(clearRateLimit).not.toHaveBeenCalled();
   });
 });

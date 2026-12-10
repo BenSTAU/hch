@@ -526,10 +526,18 @@ describe("pseudonymiserCompte - ce qui est écrit", () => {
     // La table n'a aucune clé étrangère et sa purge est opportuniste : sans ce
     // geste, l'adresse réelle survit à son propre effacement jusqu'à ce qu'un
     // visiteur quelconque déclenche la purge des lignes de plus de 24 h.
+    //
+    // `reset:` manquait depuis T-V3-05 (constat de T-B1-08) ; `suppression:`
+    // est le compteur de cette action même.
     expect(rateLimitDeleteMany).toHaveBeenCalledWith({
       where: {
         key: {
-          in: ["login:camille@exemple.fr", "activation:camille@exemple.fr"],
+          in: [
+            "login:camille@exemple.fr",
+            "activation:camille@exemple.fr",
+            "reset:camille@exemple.fr",
+            `suppression:${UTILISATEUR}`,
+          ],
         },
       },
     });

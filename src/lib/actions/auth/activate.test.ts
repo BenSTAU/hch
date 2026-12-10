@@ -377,6 +377,24 @@ describe("resendActivation - réponse indiscernable", () => {
     expect(epuise?.data).toEqual(normal?.data);
   });
 
+  it("répond la même chose quand le quota est en panne", async () => {
+    // Une rafale sur une même clé peut rejeter la transaction du quota
+    // (P2028). `signup` et `password-reset` la traitent déjà comme un refus ;
+    // remontée ici, elle rendait l'erreur générique, une réponse que les
+    // autres chemins n'ont pas. Contrat aligné en T-B1-08.
+    const normal = await resendActivation({ email: "camille@example.test" });
+
+    consumeRateLimit.mockRejectedValue(
+      Object.assign(new Error("transaction"), { code: "P2028" }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const enPanne = await resendActivation({ email: "camille@example.test" });
+
+    expect(enPanne?.serverError).toBeUndefined();
+    expect(enPanne?.data).toEqual(normal?.data);
+    expect(replacePendingEmailVerificationToken).not.toHaveBeenCalled();
+  });
+
   it("ne signale PAS un échec d'envoi", async () => {
     // Un canal d'erreur gardé derrière `eligible` ne serait atteignable que
     // pour une adresse ayant un compte en attente : il classerait les adresses

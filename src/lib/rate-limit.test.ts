@@ -45,8 +45,8 @@ const {
   consumeRateLimit,
   loginRateLimitKey,
   passwordResetRateLimitKey,
-  peekLoginLockout,
-  recordRateLimitAttempt,
+  consumeLockout,
+  suppressionRateLimitKey,
 } = await import("./rate-limit");
 
 const MAINTENANT = new Date("2026-08-08T12:00:00.000Z");
@@ -114,24 +114,72 @@ describe("seuils", () => {
   });
 });
 
-// La connexion compte les tentatives ÉCHOUÉES (SPEC §298-300), et on ne sait
-// pas si l'authentification échoue avant de l'avoir tentée : d'où les deux
-// temps `peekLoginLockout` puis `recordRateLimitAttempt`, là où
-// `consumeRateLimit` lit et enregistre d'un seul geste.
+describe("suppression de compte", () => {
+  it("porte le compteur sur l'identifiant du compte, sous un préfixe propre", () => {
+    // L'appelant est authentifié : l'identifiant vient de la session et ne
+    // change pas, là où l'email changera au bloc 3.
+    expect(suppressionRateLimitKey("8c7d6e5f")).toBe("suppression:8c7d6e5f");
+    expect(suppressionRateLimitKey("8c7d6e5f")).not.toBe(
+      loginRateLimitKey("8c7d6e5f"),
+    );
+  });
+});
+
+// Régime FERME (SPEC §298-300) : la connexion et, depuis T-B1-08, la
+// suppression de compte. La tentative est RÉSERVÉE sous le verrou de la clé
+// avant la vérification du mot de passe, et le succès efface le compteur :
+// compter les tentatives revient alors à compter les échecs, sans la course
+// qui laissait une rafale passer avant le premier enregistrement.
 //
 // ⚠️ Le blocage est FERME et la fenêtre ne glisse pas : sous une fenêtre
 // glissante, une requête toutes les 3 minutes suffit à tenir indéfiniment le
 // verrou sur le compte d'un tiers.
-describe("peekLoginLockout - blocage ferme", () => {
-  it("autorise sous le seuil sans rien enregistrer", async () => {
+describe("consumeLockout - blocage ferme", () => {
+  it("autorise sous le seuil et réserve la tentative", async () => {
     findMany.mockResolvedValue([ilYA(10), ilYA(5)]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
     expect(verdict).toEqual({ allowed: true });
-    expect(create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith({
+      data: { key: "login:a@b.test", attemptedAt: MAINTENANT },
+    });
+  });
+
+  it("prend le verrou de la clé avant de lire le compteur", async () => {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
+      now: MAINTENANT,
+    });
+
+    const [gabarit, cle] = executeRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      string,
+    ];
+    expect(gabarit.join("?")).toContain("pg_advisory_xact_lock");
+    expect(cle).toBe("login:a@b.test");
+    expect(executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      findMany.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("réserve aussi après la remise à zéro d'un verrou expiré", async () => {
+    findMany.mockResolvedValue([
+      ilYA(24),
+      ilYA(20),
+      ilYA(16),
+      ilYA(14),
+      ilYA(10),
+    ]);
+
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
+      now: MAINTENANT,
+    });
+
+    expect(create).toHaveBeenCalledWith({
+      data: { key: "login:a@b.test", attemptedAt: MAINTENANT },
+    });
   });
 
   it("bloque au 5e échec et date l'échéance sur CET échec, pas sur le premier", async () => {
@@ -141,7 +189,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // verrou, et dure 10 minutes pleines quoi qu'il arrive ensuite.
     findMany.mockResolvedValue([ilYA(14), ilYA(10), ilYA(6), ilYA(3), ilYA(1)]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -151,7 +199,7 @@ describe("peekLoginLockout - blocage ferme", () => {
   it("n'enregistre rien même quand il refuse", async () => {
     findMany.mockResolvedValue([ilYA(14), ilYA(10), ilYA(6), ilYA(3), ilYA(1)]);
 
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -165,10 +213,10 @@ describe("peekLoginLockout - blocage ferme", () => {
     // verrou ouvert indéfiniment.
     findMany.mockResolvedValue([ilYA(14), ilYA(10), ilYA(6), ilYA(3), ilYA(1)]);
 
-    const sixieme = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const sixieme = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
-    const septieme = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const septieme = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: new Date(MAINTENANT.getTime() + 2 * 60_000),
     });
 
@@ -186,7 +234,7 @@ describe("peekLoginLockout - blocage ferme", () => {
       { attemptedAt: new Date(MAINTENANT.getTime() - (10 * 60_000 - 1_000)) },
     ]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -205,7 +253,7 @@ describe("peekLoginLockout - blocage ferme", () => {
       ilYA(10),
     ]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -234,7 +282,7 @@ describe("peekLoginLockout - blocage ferme", () => {
       ilYA(5),
     ]);
 
-    const verdict = await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    const verdict = await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -244,7 +292,7 @@ describe("peekLoginLockout - blocage ferme", () => {
   it("compte pour une chaîne qui ne désigne aucun compte", async () => {
     // PLAN S4 §11.2. C'est la propriété qui empêche « trop de tentatives » de
     // devenir un oracle d'existence : le helper ne consulte jamais `users`.
-    const verdict = await peekLoginLockout(
+    const verdict = await consumeLockout(
       "login:inconnu@example.test",
       5,
       10 * 60_000,
@@ -257,7 +305,7 @@ describe("peekLoginLockout - blocage ferme", () => {
   it("lit la clé sans borne de fenêtre, et laisse la purge des 24 h trancher", async () => {
     // Plus de borne `gte` : une ligne dans la table appartient au cycle
     // courant tant que le blocage n'a pas expiré, quel que soit son âge.
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -270,7 +318,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // Purger sur 10 min effacerait les lignes que le renvoi d'activation compte
     // encore sur 24 h, et un attaquant obtiendrait un quota de renvoi neuf en
     // soumettant une connexion.
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -285,7 +333,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // `take: limit`, en ordre croissant : la 5e ligne lue est l'échec qui arme
     // le verrou. La lecture est faite à chaque soumission, y compris par qui
     // martèle - sans borne, chaque refus coûterait de plus en plus cher.
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -299,7 +347,7 @@ describe("peekLoginLockout - blocage ferme", () => {
     // déni de service pour tous les autres.
     findMany.mockResolvedValue([ilYA(1), ilYA(2), ilYA(3), ilYA(4), ilYA(5)]);
 
-    await peekLoginLockout("login:a@b.test", 5, 10 * 60_000, {
+    await consumeLockout("login:a@b.test", 5, 10 * 60_000, {
       now: MAINTENANT,
     });
 
@@ -359,25 +407,6 @@ describe("cloisonnement des usages", () => {
         }),
       }),
     );
-  });
-});
-
-describe("recordRateLimitAttempt", () => {
-  it("enregistre une tentative sur la clé", async () => {
-    await recordRateLimitAttempt("login:a@b.test", { now: MAINTENANT });
-
-    expect(create).toHaveBeenCalledWith({
-      data: { key: "login:a@b.test", attemptedAt: MAINTENANT },
-    });
-  });
-
-  it("ne relit pas la fenêtre pour enregistrer", async () => {
-    // L'appelant vient de la lire. Un second aller-retour se paierait dans le
-    // tunnel SSH, sur le chemin d'un utilisateur qui vient déjà d'attendre un
-    // bcrypt.
-    await recordRateLimitAttempt("login:a@b.test", { now: MAINTENANT });
-
-    expect(findMany).not.toHaveBeenCalled();
   });
 });
 

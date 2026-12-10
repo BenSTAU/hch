@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/client";
 import { isPrismaError } from "@/lib/db/prisma-error";
 
-import { consumeRateLimit } from "./rate-limit";
+import { consumeLockout, consumeRateLimit } from "./rate-limit";
 
 if (!process.env["DATABASE_URL"]) {
   // Un test de base sauté en silence vaut moins que pas de test.
@@ -31,19 +31,20 @@ async function lignes(key: string): Promise<number> {
   return db.rateLimit.count({ where: { key } });
 }
 
-/// Contrat de production d'une rafale sur une même clé : exactement trois
-/// appels autorisés, les autres refusés ou rejetés en P2028 (connexion non
+/// Contrat de production d'une rafale sur une même clé : exactement autant
+/// d'appels autorisés que le plafond, les autres refusés ou rejetés en P2028 (connexion non
 /// obtenue dans le délai de Prisma). Les appelants traitent ce rejet comme un
 /// refus (`signup.ts`, `password-reset.ts`, `activate.ts`). Combien de rejets,
 /// cela dépend du pool et de la latence, pas du code : seule leur nature est
 /// assertée.
 function verifierContratDeRafale(
   issues: PromiseSettledResult<Awaited<ReturnType<typeof consumeRateLimit>>>[],
+  plafond = 3,
 ): void {
   const autorises = issues.filter(
     (i) => i.status === "fulfilled" && i.value.allowed,
   );
-  expect(autorises).toHaveLength(3);
+  expect(autorises).toHaveLength(plafond);
   for (const issue of issues) {
     if (issue.status === "rejected") {
       expect(isPrismaError(issue.reason, "P2028")).toBe(true);
@@ -224,4 +225,43 @@ describe("consumeRateLimit contre PostgreSQL", () => {
     await expect(appel).resolves.toEqual({ allowed: true });
     await autre.$disconnect();
   }, 30_000);
+});
+
+describe("consumeLockout contre PostgreSQL", () => {
+  const DIX_MINUTES = 10 * 60 * 1000;
+
+  it("ne réserve pas plus que le plafond sous vingt tentatives simultanées", async () => {
+    // La course de la connexion (T-B1-08) : lire le compteur, vérifier le mot
+    // de passe, PUIS inscrire l'échec laissait toute une rafale passer sous
+    // le plafond. La réservation sous verrou la borne à cinq.
+    const key = cle("verrou-ferme");
+    const issues = await Promise.allSettled(
+      Array.from({ length: 20 }, () => consumeLockout(key, 5, DIX_MINUTES)),
+    );
+
+    verifierContratDeRafale(issues, 5);
+    expect(await lignes(key)).toBe(5);
+  });
+
+  it("refuse la sixième tentative et date le verrou sur la cinquième", async () => {
+    const key = cle("verrou-sequentiel");
+    const verdicts = [];
+    for (let i = 0; i < 6; i += 1) {
+      verdicts.push(await consumeLockout(key, 5, DIX_MINUTES));
+    }
+
+    expect(verdicts.map((v) => v.allowed)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    const refus = verdicts[5];
+    if (refus?.allowed !== false) throw new Error("sixième non refusée");
+    expect(refus.retryAfterMs).toBeGreaterThan(DIX_MINUTES - 60_000);
+    expect(refus.retryAfterMs).toBeLessThanOrEqual(DIX_MINUTES);
+    expect(await lignes(key)).toBe(5);
+  });
 });
