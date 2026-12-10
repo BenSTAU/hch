@@ -95,6 +95,30 @@ test.describe("Pages légales - accessibles à tous", () => {
   });
 });
 
+test.describe("Mentions légales - l'hébergeur (LCEN)", () => {
+  test("nomme l'hébergeur avec sa raison sociale, son RCS et son siège", async ({
+    page,
+  }) => {
+    // Valeurs relevées sur la source officielle d'OVH, matérialisée dans
+    // `docs/external/ovh-mentions-legales.md` (T-B1-08). Le téléphone manque
+    // à cette source, il n'est donc pas asserté.
+    await page.goto("/mentions-legales");
+
+    const hebergement = page.getByRole("region", {
+      name: "Article 2 : hébergement",
+    });
+    await expect(
+      hebergement.getByText(/^OVH SAS, au capital de 50 000 000 €$/),
+    ).toBeVisible();
+    await expect(
+      hebergement.getByText(/RCS Lille Métropole 424 761 419/),
+    ).toBeVisible();
+    await expect(
+      hebergement.getByText(/2 rue Kellermann, 59100 Roubaix, France/),
+    ).toBeVisible();
+  });
+});
+
 test.describe("Mentions légales - le contenu vient de la base", () => {
   test("affiche la raison sociale et le SIRET tenus par l'administrateur", async ({
     page,
