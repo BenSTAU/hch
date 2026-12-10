@@ -51,7 +51,7 @@ export default async function PolitiqueConfidentialitePage() {
     <PageLegale
       titre="Politique de confidentialité"
       chemin={CHEMIN_POLITIQUE_CONFIDENTIALITE}
-      miseAJour="11 août 2026"
+      miseAJour="10 décembre 2026"
       sommaire={SOMMAIRE}
       societe={societe}
     >
@@ -95,8 +95,10 @@ export default async function PolitiqueConfidentialitePage() {
           </li>
           <li>
             <strong className="text-foreground">Données techniques</strong> : un
-            cookie de session, et un journal des connexions et des actions
-            sensibles sur votre compte.
+            cookie de session, un journal des connexions et des actions
+            sensibles sur votre compte et, lorsque vous vérifiez une adresse
+            dans le parcours de réservation, l&apos;adresse IP de votre
+            connexion (pour une adresse IPv6, seulement son préfixe).
           </li>
         </ul>
         <p>
@@ -132,6 +134,15 @@ export default async function PolitiqueConfidentialitePage() {
           <dd>
             Intérêt légitime, article 6.1.f : pouvoir établir qui a fait quoi en
             cas de contestation ou d&apos;incident de sécurité.
+          </dd>
+
+          <dt className="font-semibold text-foreground">
+            Prévenir les abus du service de vérification d&apos;adresse
+          </dt>
+          <dd>
+            Intérêt légitime, article 6.1.f : limiter le nombre de vérifications
+            par connexion, pour que le service de géolocalisation reste
+            disponible pour tous.
           </dd>
         </dl>
       </SectionLegale>
@@ -199,6 +210,13 @@ export default async function PolitiqueConfidentialitePage() {
           <li>
             Le cookie de session expire au bout de sept jours, ou immédiatement
             à la déconnexion.
+          </li>
+          {/* La purge des compteurs est opportuniste, pas planifiée (PLAN S4
+              §11.2) : « au plus tard » sur-déclarerait. */}
+          <li>
+            L&apos;adresse IP enregistrée lors d&apos;une vérification
+            d&apos;adresse est effacée après 24 heures, au nettoyage automatique
+            qui suit.
           </li>
         </ul>
       </SectionLegale>
