@@ -11,6 +11,12 @@ import {
   supprimerCompteSeme,
   type TechnicienSeme,
 } from "../support/compte-technicien";
+import {
+  declarerRefusAdmin,
+  retirerComptesNonAdmin,
+  semerComptesNonAdmin,
+  type ComptesNonAdmin,
+} from "../support/refus-admin";
 
 /// L'écran « Utilisateurs » (T-B1-05), de bout en bout. Ce que les tests
 /// co-localisés ne peuvent pas éprouver :
@@ -64,10 +70,12 @@ let db: PrismaClient;
 const emailInvite = `invite-${randomBytes(6).toString("hex")}@example.test`;
 let idInvite = "";
 let technicien: TechnicienSeme;
+let comptesNonAdmin: ComptesNonAdmin | undefined;
 
 test.beforeAll(async () => {
   db = new PrismaClient();
   technicien = await creerCompte(db, "desactivation", ["ROLE_TECH"]);
+  comptesNonAdmin = await semerComptesNonAdmin(db, "utilisateurs-403");
 });
 
 test.afterAll(async () => {
@@ -84,6 +92,7 @@ test.afterAll(async () => {
   });
   if (idInvite !== "") await db.user.deleteMany({ where: { id: idInvite } });
   await supprimerCompteSeme(db, technicien.id);
+  await retirerComptesNonAdmin(db, comptesNonAdmin);
   await db.$disconnect();
 });
 
@@ -279,3 +288,24 @@ test("à 375 px, la navigation passe à la ligne et montre ses quatre entrées",
 
   await auditAxe(page);
 });
+
+/// Les trois pages de l'écran « Utilisateurs », refusées à qui n'est pas
+/// administrateur (la fiche client a son fichier, `admin-clients.spec.ts`). La
+/// fiche vise le technicien du fichier, un compte qui existe : avec un
+/// identifiant inventé, une page sans garde répondrait 404 et l'absence de
+/// garde passerait pour un autre refus.
+declarerRefusAdmin(
+  () => comptesNonAdmin,
+  [
+    { libelle: "/admin/utilisateurs", chemin: () => "/admin/utilisateurs" },
+    {
+      libelle: "/admin/utilisateurs/nouveau",
+      chemin: () => "/admin/utilisateurs/nouveau",
+    },
+    {
+      libelle: "/admin/utilisateurs/[id]",
+      chemin: () => `/admin/utilisateurs/${technicien.id}`,
+      absents: () => [technicien.email],
+    },
+  ],
+);

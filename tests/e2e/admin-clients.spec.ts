@@ -5,6 +5,13 @@ import { PrismaClient } from "@prisma/client";
 import { expect, test, type Page } from "@playwright/test";
 
 import { seConnecter } from "../support/connexion";
+import { verifierTableauSansDebordement } from "../support/mesure-tableau";
+import {
+  declarerRefusAdmin,
+  retirerComptesNonAdmin,
+  semerComptesNonAdmin,
+  type ComptesNonAdmin,
+} from "../support/refus-admin";
 
 /// Le filtre « Clients » et la fiche client (T-B1-06), de bout en bout. Ce que
 /// les tests co-localisés ne peuvent pas éprouver :
@@ -59,6 +66,7 @@ let idB = "";
 let idTech = "";
 let addressId = 0;
 const interventions: number[] = [];
+let comptesNonAdmin: ComptesNonAdmin | undefined;
 
 test.beforeAll(async () => {
   db = new PrismaClient();
@@ -141,9 +149,12 @@ test.beforeAll(async () => {
     });
     interventions.push(intervention.id);
   }
+
+  comptesNonAdmin = await semerComptesNonAdmin(db, "clients-403");
 });
 
 test.afterAll(async () => {
+  await retirerComptesNonAdmin(db, comptesNonAdmin);
   const ids = [idA, idB, idTech].filter((id) => id !== "");
   await db.intervention.deleteMany({ where: { id: { in: interventions } } });
   await db.address.deleteMany({ where: { id: addressId } });
@@ -358,16 +369,19 @@ test("le tableau des clients ne déborde pas de sa largeur à 375 px", async ({
     page.getByRole("columnheader", { name: /Inscription/ }),
   ).toBeVisible();
 
-  const mesure = await page
-    .locator('[data-slot="table-container"]')
-    .evaluate((conteneur) => ({
-      contenu: conteneur.scrollWidth,
-      visible: conteneur.clientWidth,
-    }));
-
-  expect(
-    mesure.contenu,
-    `le tableau rend ${String(mesure.contenu)} px de contenu dans un ` +
-      `conteneur de ${String(mesure.visible)} px`,
-  ).toBeLessThanOrEqual(mesure.visible);
+  await verifierTableauSansDebordement(page);
 });
+
+/// La fiche client (T-B1-06), refusée à qui n'est pas administrateur. La cible
+/// est le client A du fichier : sans garde, la page rendrait sa fiche, et son
+/// email fuirait.
+declarerRefusAdmin(
+  () => comptesNonAdmin,
+  [
+    {
+      libelle: "/admin/utilisateurs/[id]/client",
+      chemin: () => `/admin/utilisateurs/${idA}/client`,
+      absents: () => [EMAIL_A],
+    },
+  ],
+);
