@@ -5,6 +5,13 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { creerClientActive, seConnecterClient } from "../support/compte-client";
 import { seConnecter } from "../support/connexion";
+import { verifierTableauSansDebordement } from "../support/mesure-tableau";
+import {
+  declarerRefusAdmin,
+  retirerComptesNonAdmin,
+  semerComptesNonAdmin,
+  type ComptesNonAdmin,
+} from "../support/refus-admin";
 
 /// Le catalogue des produits en administration, écran du patron repris par
 /// T-B1-03. Ce fichier éprouve ce qu'un `tx` simulé ne peut pas éprouver :
@@ -40,6 +47,7 @@ let addressId: number;
 
 const produitsCrees: number[] = [];
 const interventionsCreees: number[] = [];
+let comptesNonAdmin: ComptesNonAdmin | undefined;
 
 test.beforeAll(async () => {
   db = new PrismaClient();
@@ -62,9 +70,12 @@ test.beforeAll(async () => {
     RETURNING id
   `;
   addressId = adresse[0]!.id;
+
+  comptesNonAdmin = await semerComptesNonAdmin(db, "produits-403");
 });
 
 test.afterAll(async () => {
+  await retirerComptesNonAdmin(db, comptesNonAdmin);
   await db.interventionProduct.deleteMany({
     where: { interventionId: { in: interventionsCreees } },
   });
@@ -243,16 +254,32 @@ test("le tableau des produits ne déborde pas de sa largeur à 375 px", async ({
   await seConnecter(page, ADMIN_EMAIL, motDePasseAdmin());
   await page.goto("/admin/produits");
 
-  const mesure = await page
-    .locator('[data-slot="table-container"]')
-    .evaluate((conteneur) => ({
-      contenu: conteneur.scrollWidth,
-      visible: conteneur.clientWidth,
-    }));
+  await verifierTableauSansDebordement(page);
+});
 
-  expect(
-    mesure.contenu,
-    `le tableau rend ${String(mesure.contenu)} px de contenu dans un ` +
-      `conteneur de ${String(mesure.visible)} px`,
-  ).toBeLessThanOrEqual(mesure.visible);
+/// Les trois pages des produits, refusées à qui n'est pas administrateur. La
+/// fiche vise un produit du fichier, qui existe : sans garde, la page rendrait
+/// sa fiche (200), là où un identifiant inventé répondrait 404 et masquerait
+/// l'absence de garde.
+let produitRefuse: { id: number; label: string } | undefined;
+test.describe("le 403 sur les pages des produits", () => {
+  test.beforeAll(async () => {
+    produitRefuse = await semerProduit(2);
+  });
+
+  declarerRefusAdmin(
+    () => comptesNonAdmin,
+    [
+      { libelle: "/admin/produits", chemin: () => "/admin/produits" },
+      {
+        libelle: "/admin/produits/nouveau",
+        chemin: () => "/admin/produits/nouveau",
+      },
+      {
+        libelle: "/admin/produits/[id]",
+        chemin: () => `/admin/produits/${String(produitRefuse?.id)}`,
+        absents: () => (produitRefuse ? [produitRefuse.label] : []),
+      },
+    ],
+  );
 });
