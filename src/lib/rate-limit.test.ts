@@ -45,7 +45,10 @@ const {
   consumeRateLimit,
   loginRateLimitKey,
   passwordResetRateLimitKey,
+  GEOCODAGE_LIMIT,
+  GEOCODAGE_WINDOW_MS,
   consumeLockout,
+  geocodageRateLimitKey,
   suppressionRateLimitKey,
 } = await import("./rate-limit");
 
@@ -122,6 +125,74 @@ describe("suppression de compte", () => {
     expect(suppressionRateLimitKey("8c7d6e5f")).not.toBe(
       loginRateLimitKey("8c7d6e5f"),
     );
+  });
+});
+
+describe("géocodage anonyme - clé par IP (PLAN S4 §11.1 amendé, T-B1-08)", () => {
+  // La seule surface publique sortante : `verifierAdresse` relaie la BAN
+  // pour un visiteur sans compte, donc sans email ni identifiant. L'IP est
+  // le seul discriminant, lue sur `X-Real-IP` que nginx écrase.
+
+  it("plafonne à 30 vérifications par 10 minutes", () => {
+    expect(GEOCODAGE_LIMIT).toBe(30);
+    expect(GEOCODAGE_WINDOW_MS).toBe(10 * 60 * 1000);
+  });
+
+  it("porte une IPv4 telle quelle", () => {
+    expect(geocodageRateLimitKey("203.0.113.7")).toBe("geocodage:203.0.113.7");
+  });
+
+  it("ramène une IPv6 à son /64, qu'un abonné fait tourner à volonté", () => {
+    // Un accès IPv6 reçoit en général un /64 entier : sans regroupement, le
+    // plafond se contournerait en changeant les 64 bits bas.
+    expect(geocodageRateLimitKey("2001:db8:1:2:3:4:5:6")).toBe(
+      "geocodage:2001:db8:1:2::/64",
+    );
+    expect(geocodageRateLimitKey("2001:DB8:1:2:ffff::1")).toBe(
+      "geocodage:2001:db8:1:2::/64",
+    );
+    expect(geocodageRateLimitKey("2001:0db8:0001:0002::")).toBe(
+      "geocodage:2001:db8:1:2::/64",
+    );
+    expect(geocodageRateLimitKey("2001:db8::1")).toBe(
+      "geocodage:2001:db8:0:0::/64",
+    );
+    expect(geocodageRateLimitKey("2001:db8:1:3::1")).not.toBe(
+      geocodageRateLimitKey("2001:db8:1:2::1"),
+    );
+  });
+
+  it("traite une IPv4 encapsulée en IPv6 comme l'IPv4", () => {
+    expect(geocodageRateLimitKey("::ffff:203.0.113.7")).toBe(
+      "geocodage:203.0.113.7",
+    );
+  });
+
+  it("retombe sur une clé partagée sans adresse exploitable", () => {
+    // En-tête absent : pas de nginx devant (dev, CI). Partagée plutôt
+    // qu'ouverte : une production mal configurée se verrait vite.
+    for (const valeur of [
+      null,
+      "",
+      "  ",
+      "pas une ip",
+      "203.0.113.7, 10.0.0.1",
+    ]) {
+      expect(geocodageRateLimitKey(valeur)).toBe("geocodage:sans-ip");
+    }
+  });
+
+  it("n'entre jamais dans l'espace de noms d'un usage de compte", () => {
+    const cle = geocodageRateLimitKey("203.0.113.7");
+    for (const prefixe of [
+      "login:",
+      "activation:",
+      "reset:",
+      "upload:",
+      "suppression:",
+    ]) {
+      expect(cle.startsWith(prefixe)).toBe(false);
+    }
   });
 });
 
