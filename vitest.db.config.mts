@@ -25,7 +25,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.db.test.ts"],
+    include: ["src/**/*.db.test.ts", "prisma/**/*.db.test.ts"],
     // Une seule base, partagée : les fichiers passent l'un après l'autre.
     fileParallelism: false,
   },
