@@ -7,7 +7,7 @@
 // La BAN passe par MSW (ADR-014 §Stack) : un compteur sur son handler dit si
 // l'appel sortant est parti. Seul ce qui exige un PostgreSQL est mocké.
 import { http } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ADRESSE_DEMO, entiteBan, reponseBan } from "@/mocks/handlers";
 import { server } from "@/mocks/node";
@@ -216,5 +216,47 @@ describe("verifierAdresse - plafond par IP, cas limites", () => {
       horsZone: false,
       message: TROP_DE_VERIFICATIONS,
     });
+  });
+});
+
+describe("verifierAdresse - clé partagée visible en production (T-B1-08)", () => {
+  // Constat 2 du testeur, tranché par Benjamin le 2026-12-10 : sans
+  // X-Real-IP, tous les visiteurs partagent un seul plafond. En production
+  // c'est une mauvaise configuration de nginx, qui doit se lire dans les
+  // journaux avant de fermer l'étape adresse à tout le monde.
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("avertit en production quand X-Real-IP manque", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    entetes = new Headers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await verifierAdresse(SUGGESTION);
+
+    expect(consumeRateLimit.mock.calls[0]?.[0]).toBe("geocodage:sans-ip");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("X-Real-IP");
+  });
+
+  it("n'avertit pas hors production, où aucun nginx ne pose l'en-tête", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    entetes = new Headers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await verifierAdresse(SUGGESTION);
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("n'avertit pas en production quand l'en-tête est exploitable", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await verifierAdresse(SUGGESTION);
+
+    expect(warn).not.toHaveBeenCalled();
   });
 });

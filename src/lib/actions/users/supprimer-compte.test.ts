@@ -315,22 +315,22 @@ describe("supprimerCompte - plafond de tentatives (T-B1-08)", () => {
     );
   });
 
-  it("ne compte pas la tentative d'un compte sans mot de passe local au-delà du nécessaire", async () => {
-    // Cas limite signalé, non tranché par le GO : un compte 100 % Google ne
-    // peut JAMAIS confirmer par mot de passe. Les cinq tentatives consommées
-    // ne protègent donc rien - aucun secret n'est devinable sur ce chemin -
-    // et la sixième remplace le message qui dit quoi faire par « Trop de
-    // tentatives », sur un compte qui ne pourra pas réessayer avec succès.
-    // Cette assertion ne porte que sur ce qui est certain : la réservation a
-    // bien lieu, et c'est à Benjamin de dire si elle doit être rendue.
+  it("rend la tentative d'un compte sans mot de passe local, qui n'a rien à deviner", async () => {
+    // Un compte 100 % Google ne peut JAMAIS confirmer par mot de passe : les
+    // tentatives consommées ne protégeaient rien, et la sixième remplaçait le
+    // message qui dit quoi faire par « Trop de tentatives ». Constat 5 du
+    // testeur, tranché par Benjamin le 2026-12-10 : le compteur est effacé,
+    // comme pour le dernier administrateur. Oracle inversé par cette
+    // décision (règle du test rouge, cas 3) : il figeait le constat.
     pseudonymiserCompte.mockResolvedValue({
       ok: false,
       reason: "sans_mot_de_passe",
     });
 
-    await supprimerCompte({ motDePasse: "peu importe" });
+    const resultat = await supprimerCompte({ motDePasse: "peu importe" });
 
     expect(consumeLockout).toHaveBeenCalledTimes(1);
-    expect(clearRateLimit).not.toHaveBeenCalled();
+    expect(clearRateLimit).toHaveBeenCalledWith(`suppression:${CLIENT}`);
+    expect(resultat?.data?.message).toMatch(/Contactez-nous/);
   });
 });
