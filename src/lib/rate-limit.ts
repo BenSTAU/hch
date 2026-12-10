@@ -65,8 +65,9 @@ export function suppressionRateLimitKey(userId: string): string {
 /// Les usages de compte - activation, réinitialisation, connexion, dépôt de
 /// photos, suppression - sont keyés sur l'utilisateur ou son email (PLAN S4
 /// §11.1). La seule surface publique sortante, le géocodage anonyme, l'est sur
-/// l'IP (voie A de l'arbitrage du 2026-12-10, T-B1-08). Sans préfixe, un échec de connexion consommerait
-/// le quota de renvoi d'activation du même email.
+/// l'IP (voie A de l'arbitrage du 2026-12-10, T-B1-08). Sans préfixe, un
+/// échec de connexion consommerait le quota de renvoi d'activation du même
+/// email.
 export function activationRateLimitKey(email: string): string {
   return `activation:${email}`;
 }
@@ -95,7 +96,9 @@ function prefixeIpv6(ip: string): string {
   if (queue.includes(".")) {
     // Forme à queue IPv4 (`::1.2.3.4`) : deux groupes de 16 bits.
     const [a = 0, b = 0, c = 0, d = 0] = queue.split(".").map(Number);
-    adresse = `${adresse.slice(0, dernierSeparateur + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+    const haut = ((a << 8) | b).toString(16);
+    const bas = ((c << 8) | d).toString(16);
+    adresse = `${adresse.slice(0, dernierSeparateur + 1)}${haut}:${bas}`;
   }
 
   const [tete = "", reste] = adresse.split("::");

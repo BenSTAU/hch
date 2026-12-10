@@ -61,7 +61,13 @@ export const login = actionClient
     // Purge sur succès : le compteur n'oublie pas au fil du temps, donc sans
     // elle quatre erreurs de frappe, plus cette tentative, resteraient
     // armées indéfiniment.
-    await clearRateLimit(cle);
+    // Au mieux : son échec ne doit pas refuser la connexion d'un titulaire
+    // qui vient de donner le bon mot de passe.
+    try {
+      await clearRateLimit(cle);
+    } catch (error) {
+      console.error(`[connexion] compteur non effacé pour ${email} :`, error);
+    }
 
     await createSession(result.user.id, result.user.roles);
 

@@ -32,11 +32,11 @@ async function lignes(key: string): Promise<number> {
 }
 
 /// Contrat de production d'une rafale sur une même clé : exactement autant
-/// d'appels autorisés que le plafond, les autres refusés ou rejetés en P2028 (connexion non
-/// obtenue dans le délai de Prisma). Les appelants traitent ce rejet comme un
-/// refus (`signup.ts`, `password-reset.ts`, `activate.ts`). Combien de rejets,
-/// cela dépend du pool et de la latence, pas du code : seule leur nature est
-/// assertée.
+/// d'appels autorisés que le plafond, les autres refusés ou rejetés en P2028
+/// (connexion non obtenue dans le délai de Prisma). Les Server Actions
+/// traitent ce rejet comme un refus ; seul le Route Handler de dépôt de
+/// photos le laisse remonter en 500. Combien de rejets, cela dépend du pool
+/// et de la latence, pas du code : seule leur nature est assertée.
 function verifierContratDeRafale(
   issues: PromiseSettledResult<Awaited<ReturnType<typeof consumeRateLimit>>>[],
   plafond = 3,

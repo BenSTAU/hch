@@ -80,8 +80,18 @@ export const supprimerCompte = authActionClient
     if (!resultat.ok) {
       // Le dernier administrateur a prouvé son mot de passe : comme une
       // connexion réussie, cela efface son compteur. Un succès le purge dans
-      // la transaction même.
-      if (resultat.reason === "dernier_admin") await clearRateLimit(cle);
+      // la transaction même. Au mieux : un échec de l'effacement ne doit pas
+      // masquer le libellé imposé par l'US.
+      if (resultat.reason === "dernier_admin") {
+        try {
+          await clearRateLimit(cle);
+        } catch (error) {
+          console.error(
+            `[suppression] compteur non effacé pour ${user.id} :`,
+            error,
+          );
+        }
+      }
 
       // Aucune invalidation sur les refus : rien n'a changé en base, et l'écran
       // qui porte le message reste monté. C'est la différence avec l'annulation
