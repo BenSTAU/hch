@@ -78,11 +78,12 @@ export const supprimerCompte = authActionClient
     });
 
     if (!resultat.ok) {
-      // Le dernier administrateur a prouvé son mot de passe : comme une
-      // connexion réussie, cela efface son compteur. Un succès le purge dans
+      // Le dernier administrateur a prouvé son mot de passe, et un compte
+      // sans mot de passe local n'a aucun secret à deviner : leur compteur
+      // est effacé, comme après une connexion réussie. Un succès le purge dans
       // la transaction même. Au mieux : un échec de l'effacement ne doit pas
-      // masquer le libellé imposé par l'US.
-      if (resultat.reason === "dernier_admin") {
+      // masquer le libellé.
+      if (resultat.reason !== "mot_de_passe_invalide") {
         try {
           await clearRateLimit(cle);
         } catch (error) {

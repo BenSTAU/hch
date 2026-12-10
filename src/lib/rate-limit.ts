@@ -124,6 +124,8 @@ function prefixeIpv6(ip: string): string {
 /// `$remote_addr` ; jamais de `X-Forwarded-For`, dont le client écrit le
 /// premier élément. Sans adresse exploitable (pas de nginx devant), une clé
 /// partagée : plafonnée plutôt qu'ouverte.
+export const GEOCODAGE_SANS_IP_KEY = "geocodage:sans-ip";
+
 export function geocodageRateLimitKey(ip: string | null): string {
   const sansZone = (ip ?? "").trim().split("%")[0] ?? "";
 
@@ -140,7 +142,7 @@ export function geocodageRateLimitKey(ip: string | null): string {
     case 6:
       return `geocodage:${prefixeIpv6(sansZone)}`;
     default:
-      return "geocodage:sans-ip";
+      return GEOCODAGE_SANS_IP_KEY;
   }
 }
 

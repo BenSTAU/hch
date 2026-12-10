@@ -6,6 +6,7 @@ import { geocoderAdresse, type ResultatBan } from "@/lib/geo/ban";
 import { trouverZoneCouvrante } from "@/lib/geo/postgis";
 import {
   GEOCODAGE_LIMIT,
+  GEOCODAGE_SANS_IP_KEY,
   GEOCODAGE_WINDOW_MS,
   consumeRateLimit,
   geocodageRateLimitKey,
@@ -55,9 +56,20 @@ export const verifierAdresse = actionClient
   .action(async ({ parsedInput }) => {
     // AVANT l'appel sortant : c'est lui que le plafond protège. Une panne du
     // quota vaut refus, sous le message d'indisponibilité.
-    const ip = (await headers()).get("x-real-ip");
+    const cle = geocodageRateLimitKey((await headers()).get("x-real-ip"));
+    if (
+      cle === GEOCODAGE_SANS_IP_KEY &&
+      process.env.NODE_ENV === "production"
+    ) {
+      // En production, nginx pose toujours l'en-tête : son absence met tous
+      // les visiteurs sous un seul plafond, à voir avant qu'il ne ferme
+      // l'étape adresse.
+      console.warn(
+        "[geocodage] X-Real-IP absent ou inexploitable : plafond partagé",
+      );
+    }
     const quota = await consumeRateLimit(
-      geocodageRateLimitKey(ip),
+      cle,
       GEOCODAGE_LIMIT,
       GEOCODAGE_WINDOW_MS,
     ).catch((error: unknown) => {
