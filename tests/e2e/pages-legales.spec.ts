@@ -187,6 +187,30 @@ test.describe("Politique de confidentialité - ce qu'elle déclare", () => {
     await expect(destinataires).not.toContainText("géocodage");
   });
 
+  test("déclare l'adresse IP du géocodage, sa finalité et sa durée", async ({
+    page,
+  }) => {
+    // T-B1-08 : `verifierAdresse` est plafonnée par IP, et la clé du quota
+    // garde cette IP jusqu'à la purge des 24 h. Une donnée stockée et non
+    // déclarée est une omission de l'article 13 du RGPD.
+    await page.goto("/politique-confidentialite");
+
+    await expect(
+      page.getByRole("region", { name: "Données collectées" }),
+    ).toContainText("l'adresse IP de votre connexion");
+    await expect(
+      page.getByRole("region", { name: "Finalités et base légale" }),
+    ).toContainText("Prévenir les abus du service de vérification d'adresse");
+    const conservation = page.getByRole("region", {
+      name: "Durées de conservation",
+    });
+    await expect(conservation).toContainText("adresse IP");
+    await expect(conservation).toContainText("24 heures");
+    // La purge n'est pas planifiée : promettre un « au plus tard » serait
+    // sur-déclarer ce que le code garantit.
+    await expect(conservation).not.toContainText(/au plus tard/i);
+  });
+
   test("mène à la suppression de compte depuis la section Vos droits", async ({
     page,
   }) => {
