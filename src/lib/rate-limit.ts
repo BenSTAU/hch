@@ -1,5 +1,7 @@
 import "server-only";
 
+import { isIP } from "node:net";
+
 import type { Prisma } from "@prisma/client";
 
 import { normalizeEmail } from "@/lib/auth/email";
@@ -62,7 +64,8 @@ export function suppressionRateLimitKey(userId: string): string {
 
 /// Les usages de compte - activation, réinitialisation, connexion, dépôt de
 /// photos, suppression - sont keyés sur l'utilisateur ou son email (PLAN S4
-/// §11.1). Sans préfixe, un échec de connexion consommerait
+/// §11.1). La seule surface publique sortante, le géocodage anonyme, l'est sur
+/// l'IP (voie A de l'arbitrage du 2026-12-10, T-B1-08). Sans préfixe, un échec de connexion consommerait
 /// le quota de renvoi d'activation du même email.
 export function activationRateLimitKey(email: string): string {
   return `activation:${email}`;
@@ -76,6 +79,66 @@ export function loginRateLimitKey(email: string): string {
 /// variante de casse obtiendrait sinon ses trois demandes.
 export function passwordResetRateLimitKey(email: string): string {
   return `reset:${normalizeEmail(email)}`;
+}
+
+/// `verifierAdresse` : seuil sans source, assumé et tracé (T-B1-08). Un
+/// visiteur légitime en consomme une à trois par réservation.
+export const GEOCODAGE_LIMIT = 30;
+export const GEOCODAGE_WINDOW_MS = 10 * 60 * 1000;
+
+/// Ramène une IPv6 à son /64 : un accès en reçoit en général un entier, et
+/// les 64 bits bas changeraient à volonté.
+function prefixeIpv6(ip: string): string {
+  let adresse = ip.toLowerCase();
+  const dernierSeparateur = adresse.lastIndexOf(":");
+  const queue = adresse.slice(dernierSeparateur + 1);
+  if (queue.includes(".")) {
+    // Forme à queue IPv4 (`::1.2.3.4`) : deux groupes de 16 bits.
+    const [a = 0, b = 0, c = 0, d = 0] = queue.split(".").map(Number);
+    adresse = `${adresse.slice(0, dernierSeparateur + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+
+  const [tete = "", reste] = adresse.split("::");
+  const gauche = tete ? tete.split(":") : [];
+  const droite = reste ? reste.split(":") : [];
+  const groupes =
+    reste === undefined
+      ? gauche
+      : [
+          ...gauche,
+          ...Array<string>(8 - gauche.length - droite.length).fill("0"),
+          ...droite,
+        ];
+
+  const prefixe = groupes
+    .slice(0, 4)
+    .map((groupe) => parseInt(groupe, 16).toString(16))
+    .join(":");
+  return `${prefixe}::/64`;
+}
+
+/// Clé du géocodage anonyme. `ip` vient de `X-Real-IP`, que nginx écrase avec
+/// `$remote_addr` ; jamais de `X-Forwarded-For`, dont le client écrit le
+/// premier élément. Sans adresse exploitable (pas de nginx devant), une clé
+/// partagée : plafonnée plutôt qu'ouverte.
+export function geocodageRateLimitKey(ip: string | null): string {
+  const sansZone = (ip ?? "").trim().split("%")[0] ?? "";
+
+  const ipv4Encapsulee = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(
+    sansZone,
+  )?.[1];
+  if (ipv4Encapsulee && isIP(ipv4Encapsulee) === 4) {
+    return `geocodage:${ipv4Encapsulee}`;
+  }
+
+  switch (isIP(sansZone)) {
+    case 4:
+      return `geocodage:${sansZone}`;
+    case 6:
+      return `geocodage:${prefixeIpv6(sansZone)}`;
+    default:
+      return "geocodage:sans-ip";
+  }
 }
 
 export type RateLimitVerdict =

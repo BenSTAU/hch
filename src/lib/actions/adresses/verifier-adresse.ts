@@ -1,16 +1,23 @@
 "use server";
 
+import { headers } from "next/headers";
+
 import { geocoderAdresse, type ResultatBan } from "@/lib/geo/ban";
 import { trouverZoneCouvrante } from "@/lib/geo/postgis";
+import {
+  GEOCODAGE_LIMIT,
+  GEOCODAGE_WINDOW_MS,
+  consumeRateLimit,
+  geocodageRateLimitKey,
+} from "@/lib/rate-limit";
 import { actionClient } from "@/lib/safe-action";
 import { verifierAdresseSchema } from "@/lib/validations/adresses";
 
 /// Vérification géographique d'une adresse - **ouverte au visiteur anonyme**.
 ///
-/// Aucun quota : PLAN S4 §11.1 ne compte que par email ou par utilisateur,
-/// jamais par IP, et le tunnel est public. Le quota anonyme keyé sur IP posé en
-/// T-V3-08 était une dérive, retirée le 2026-08-10. Le risque de relais vers la
-/// BAN reste ouvert et assumé, cf. body de PR.
+/// Plafonnée par IP (T-B1-08, voie A de PLAN S4 §11.1 arbitrée le
+/// 2026-12-10) : sans quota, n'importe qui s'en servirait de relais gratuit
+/// vers la BAN, qui bloquerait l'IP du VPS et toute la géolocalisation avec.
 ///
 /// `actionClient` et non `authActionClient` : `US-ADRESSE-SAISIR` s'exerce dans
 /// le tunnel, où la réservation précède l'inscription (Constitution §3.2). Une
@@ -26,6 +33,9 @@ const MESSAGE_INDISPONIBLE =
   "Service de géolocalisation temporairement indisponible. Réessayez.";
 const MESSAGE_INTROUVABLE = "Adresse introuvable. Vérifiez les informations.";
 const MESSAGE_HORS_ZONE = "Aucun service disponible à cette adresse.";
+/// Libellé tranché au GO de T-B1-08 : l'US n'en prévoit pas.
+const MESSAGE_TROP_DE_VERIFICATIONS =
+  "Trop de vérifications d'adresse. Réessayez dans quelques minutes.";
 
 function messageEchecBan(resultat: Extract<ResultatBan<never>, { ok: false }>) {
   switch (resultat.reason) {
@@ -43,6 +53,26 @@ function messageEchecBan(resultat: Extract<ResultatBan<never>, { ok: false }>) {
 export const verifierAdresse = actionClient
   .inputSchema(verifierAdresseSchema)
   .action(async ({ parsedInput }) => {
+    // AVANT l'appel sortant : c'est lui que le plafond protège. Une panne du
+    // quota vaut refus, sous le message d'indisponibilité.
+    const ip = (await headers()).get("x-real-ip");
+    const quota = await consumeRateLimit(
+      geocodageRateLimitKey(ip),
+      GEOCODAGE_LIMIT,
+      GEOCODAGE_WINDOW_MS,
+    ).catch((error: unknown) => {
+      console.error("[geocodage] quota illisible :", error);
+      return null;
+    });
+
+    if (!quota?.allowed) {
+      return {
+        ok: false as const,
+        message: quota ? MESSAGE_TROP_DE_VERIFICATIONS : MESSAGE_INDISPONIBLE,
+        horsZone: false,
+      };
+    }
+
     // Le libellé est la SEULE donnée de la charge utile qui serve à décider.
     // `lon` et `lat` sont reçus, l'écran les a affichés, puis écartés : les
     // retenir permettrait de forger un point tombant dans une zone servie pour
