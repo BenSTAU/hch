@@ -53,6 +53,13 @@ export async function seedAppSettings(
     //
     // Ici en Prisma et non en SQL brut, à l'inverse du bloc précédent : la
     // valeur change vraiment, donc `updatedAt` DOIT bouger.
+    //
+    // Sauf si la valeur de seed est elle-même vide (le dimanche, « fermé ») :
+    // `NULL` et `""` sont un seul état, comme dans le diff de l'écran
+    // (`updateAppSettings`). Il n'y a rien à combler, et réécrire la ligne
+    // la redaterait à chaque déploiement (défaut R-02 de la recette du bloc 1).
+    if (setting.value === "") continue;
+
     await db.appSetting.updateMany({
       where: {
         key: setting.key,
