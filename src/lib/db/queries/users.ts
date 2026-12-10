@@ -20,7 +20,12 @@ import {
   PRISMA_UNIQUE_VIOLATION,
 } from "@/lib/db/prisma-error";
 import { EMAIL_VERIFICATION_PURPOSE } from "@/lib/db/queries/auth";
-import { activationRateLimitKey, loginRateLimitKey } from "@/lib/rate-limit";
+import {
+  activationRateLimitKey,
+  loginRateLimitKey,
+  passwordResetRateLimitKey,
+  suppressionRateLimitKey,
+} from "@/lib/rate-limit";
 import {
   FILTRES_ROLE,
   type FiltreRole,
@@ -166,6 +171,8 @@ export async function pseudonymiserCompte(params: {
           in: [
             loginRateLimitKey(utilisateur.email),
             activationRateLimitKey(utilisateur.email),
+            passwordResetRateLimitKey(utilisateur.email),
+            suppressionRateLimitKey(params.userId),
           ],
         },
       },

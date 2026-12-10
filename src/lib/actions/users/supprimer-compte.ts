@@ -8,6 +8,13 @@ import {
   pseudonymiserCompte,
   type ResultatSuppressionCompte,
 } from "@/lib/db/queries/users";
+import {
+  LOGIN_FAILURE_LIMIT,
+  LOGIN_LOCKOUT_MS,
+  clearRateLimit,
+  consumeLockout,
+  suppressionRateLimitKey,
+} from "@/lib/rate-limit";
 import { CHEMIN_COMPTE_SUPPRIME } from "@/lib/routes";
 import { authActionClient } from "@/lib/safe-action";
 import { supprimerCompteSchema } from "@/lib/validations/users";
@@ -18,6 +25,11 @@ import { supprimerCompteSchema } from "@/lib/validations/users";
 /// administrateur et état du compte décident d'une écriture, elles appartiennent
 /// donc à la transaction qui l'exécute. Cette action orchestre - validation,
 /// contexte, invalidation, fin de session, redirection.
+
+/// Libellé tranché au GO de T-B1-08 : l'US n'en prévoit pas. La durée est
+/// la constante du verrou, jamais le délai restant.
+const MESSAGE_TROP_DE_TENTATIVES =
+  "Trop de tentatives. Réessayez dans 10 minutes.";
 
 function messageRefus(
   echec: Extract<ResultatSuppressionCompte, { ok: false }>,
@@ -38,6 +50,23 @@ function messageRefus(
 export const supprimerCompte = authActionClient
   .inputSchema(supprimerCompteSchema)
   .action(async ({ parsedInput, ctx: { user } }) => {
+    // Même régime que la connexion (T-B1-08) : une session volée ne doit pas
+    // offrir d'essais illimités du mot de passe sur la seule mutation
+    // irréversible. Réservée avant la vérification ; une panne vaut refus.
+    const cle = suppressionRateLimitKey(user.id);
+    const quota = await consumeLockout(
+      cle,
+      LOGIN_FAILURE_LIMIT,
+      LOGIN_LOCKOUT_MS,
+    ).catch((error: unknown) => {
+      console.error(`[suppression] quota illisible pour ${user.id} :`, error);
+      return { allowed: false } as const;
+    });
+
+    if (!quota.allowed) {
+      return { ok: false as const, message: MESSAGE_TROP_DE_TENTATIVES };
+    }
+
     const resultat = await pseudonymiserCompte({
       // Le titulaire vient du CONTEXTE, jamais de la charge utile. Rappel
       // d'ADR-006 v2 : cette action est un endpoint POST public, et le 403 de
@@ -49,6 +78,11 @@ export const supprimerCompte = authActionClient
     });
 
     if (!resultat.ok) {
+      // Le dernier administrateur a prouvé son mot de passe : comme une
+      // connexion réussie, cela efface son compteur. Un succès le purge dans
+      // la transaction même.
+      if (resultat.reason === "dernier_admin") await clearRateLimit(cle);
+
       // Aucune invalidation sur les refus : rien n'a changé en base, et l'écran
       // qui porte le message reste monté. C'est la différence avec l'annulation
       // d'intervention, dont deux refus sur trois signifiaient une vue périmée

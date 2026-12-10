@@ -10,9 +10,9 @@ import { db } from "@/lib/db/client";
 /// - **fenêtre glissante** pour les renvois d'activation et les demandes de
 ///   réinitialisation. Un plafond d'envois quotidien, où une tentative sortie
 ///   par le haut libère un jeton. `consumeRateLimit` sert ces deux usages.
-/// - **blocage ferme** pour les échecs de connexion. Cinq échecs arment un
-///   verrou de 10 minutes, puis le compteur repart de zéro. `peekLoginLockout`
-///   sert ce seul usage.
+/// - **blocage ferme** pour la connexion et la suppression de compte. Cinq
+///   tentatives non effacées arment un verrou de 10 minutes, puis le compteur
+///   repart de zéro. `consumeLockout` sert ces deux usages.
 ///
 /// ⚠️ La table n'a **aucune clé étrangère**, et c'est le cœur de la décision :
 /// un compteur porté par des colonnes de `users` n'existerait pas pour un email
@@ -29,9 +29,8 @@ export const PASSWORD_RESET_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /// `US-COMPTE-CONNECTER` §Cas d'erreur, amendée le 2026-08-09 : « 5 tentatives
 /// échouées » puis « **pendant 10 minutes fermes** puis compteur remis à zéro ».
-/// Ce sont les ÉCHECS qui comptent, pas les soumissions, d'où les deux temps
-/// (`peekLoginLockout` puis `recordRateLimitAttempt`) là où l'activation
-/// décompte d'un seul geste.
+/// Ce sont les ÉCHECS qui comptent : la tentative est réservée avant la
+/// vérification, et le succès efface le compteur (`clearRateLimit`).
 ///
 /// Le nom ne dit plus « fenêtre » : la durée ne glisse plus, elle expire. La
 /// version glissante permettait de tenir le verrou indéfiniment sur le compte
@@ -54,9 +53,16 @@ export function uploadRateLimitKey(userId: string): string {
   return `upload:${userId}`;
 }
 
-/// Quatre usages partagent la table - activation, réinitialisation, connexion,
-/// dépôt de photos - et tous sont keyés sur l'utilisateur ou son email, aucun
-/// sur l'IP (PLAN S4 §11.1). Sans préfixe, un échec de connexion consommerait
+/// `US-COMPTE-SUPPRIMER`, T-B1-08 : même régime que la connexion. Sur
+/// l'identifiant, que la session fournit et que le changement d'email ne
+/// déplacera pas.
+export function suppressionRateLimitKey(userId: string): string {
+  return `suppression:${userId}`;
+}
+
+/// Les usages de compte - activation, réinitialisation, connexion, dépôt de
+/// photos, suppression - sont keyés sur l'utilisateur ou son email (PLAN S4
+/// §11.1). Sans préfixe, un échec de connexion consommerait
 /// le quota de renvoi d'activation du même email.
 export function activationRateLimitKey(email: string): string {
   return `activation:${email}`;
@@ -120,26 +126,28 @@ async function peekFenetreGlissante(
   return { allowed: true };
 }
 
-/// Lit l'état du verrou de connexion, régime **ferme** (SPEC §298-300).
-/// Réservé au préfixe `login:`.
+/// Décompte une tentative en régime **ferme** (SPEC §298-300) : connexion et
+/// suppression de compte. Réserve la tentative tant que le verrou n'est pas
+/// armé, refuse sans rien écrire ensuite. Le succès de l'appelant efface le
+/// compteur (`clearRateLimit`) : compter les tentatives revient alors à
+/// compter les échecs.
 ///
-/// La connexion ne peut pas décompter à l'entrée : la SPEC compte les
-/// tentatives ÉCHOUÉES, et on ne sait pas si l'authentification échoue avant de
-/// l'avoir tentée. Décompter d'avance fermerait le compte au bout de cinq
-/// connexions légitimes d'affilée.
+/// **Réservée AVANT la vérification, sous le verrou de la clé** (T-B1-08).
+/// Lire, vérifier le mot de passe puis inscrire l'échec laissait une rafale
+/// simultanée lire toute entière un compteur sous le plafond.
 ///
 /// ⚠️ Trois écarts avec la fenêtre glissante, tous nécessaires :
 ///
 /// 1. aucune borne d'âge à la lecture, une ligne appartenant au cycle courant
 ///    tant que le verrou n'a pas expiré ;
-/// 2. l'échéance est datée sur le **5e** échec et non sur le premier, sinon
-///    insister la repousserait ;
+/// 2. l'échéance est datée sur la **5e** tentative et non sur la première,
+///    sinon insister la repousserait ;
 /// 3. à l'expiration le compteur est **effacé** et pas seulement ignoré, sinon
 ///    la tentative suivante rearmerait le verrou toute seule.
 ///
-/// Conséquence assumée : le compteur n'oublie plus au fil du temps. Seuls une
-/// connexion réussie ou la purge des 24 h l'effacent.
-export async function peekLoginLockout(
+/// Conséquence assumée : le compteur n'oublie pas au fil du temps. Un succès,
+/// une réinitialisation de mot de passe ou la purge des 24 h l'effacent.
+export async function consumeLockout(
   key: string,
   limit: number,
   lockoutMs: number,
@@ -147,60 +155,52 @@ export async function peekLoginLockout(
 ): Promise<RateLimitVerdict> {
   const now = options.now ?? new Date();
 
+  // Hors de la transaction, même motif que `consumeRateLimit`.
   await purgerLignesPerimees(now);
 
-  const echecs = await db.rateLimit.findMany({
-    where: { key },
-    orderBy: { attemptedAt: "asc" },
-    take: limit,
-    select: { attemptedAt: true },
-  });
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 
-  if (echecs.length < limit) return { allowed: true };
+    const tentatives = await tx.rateLimit.findMany({
+      where: { key },
+      orderBy: { attemptedAt: "asc" },
+      take: limit,
+      select: { attemptedAt: true },
+    });
 
-  // La limit-ième plus ancienne : c'est l'échec qui a fait tomber le verrou.
-  // Lire les plus anciennes plutôt que les plus récentes est ce qui rend le
-  // point de départ stable si deux échecs concurrents ont franchi le plafond.
-  const declencheur = echecs[echecs.length - 1]!.attemptedAt;
-  const finDuBlocage = declencheur.getTime() + lockoutMs;
+    if (tentatives.length >= limit) {
+      // La limit-ième plus ancienne : c'est la tentative qui a armé le verrou.
+      const declencheur = tentatives[tentatives.length - 1]!.attemptedAt;
+      const finDuBlocage = declencheur.getTime() + lockoutMs;
 
-  if (now.getTime() < finDuBlocage) {
-    // Rien n'est enregistré sur un refus. C'était déjà vrai en fenêtre
-    // glissante, et ça reste la condition pour que le verrou expire vraiment.
-    return { allowed: false, retryAfterMs: finDuBlocage - now.getTime() };
-  }
+      if (now.getTime() < finDuBlocage) {
+        // Rien n'est enregistré sur un refus : c'est la condition pour que le
+        // verrou expire vraiment.
+        return { allowed: false, retryAfterMs: finDuBlocage - now.getTime() };
+      }
 
-  // Remise à zéro. Bornée aux lignes RELUES, pas à la clé entière : un échec
-  // concurrent enregistré entre la lecture et la suppression appartient au
-  // cycle suivant et n'a pas à disparaître avec l'ancien.
-  await db.rateLimit.deleteMany({
-    where: { key, attemptedAt: { lte: declencheur } },
-  });
+      // Remise à zéro, bornée aux lignes relues et non à la clé entière.
+      await tx.rateLimit.deleteMany({
+        where: { key, attemptedAt: { lte: declencheur } },
+      });
+    }
 
-  return { allowed: true };
-}
-
-/// Inscrit une tentative sur `key`, sans relire la fenêtre. L'appelant vient de
-/// le faire, et chaque aller-retour se paie dans le tunnel SSH.
-export async function recordRateLimitAttempt(
-  key: string,
-  options: { now?: Date } = {},
-): Promise<void> {
-  await db.rateLimit.create({
-    data: { key, attemptedAt: options.now ?? new Date() },
+    await tx.rateLimit.create({ data: { key, attemptedAt: now } });
+    return { allowed: true } as const;
   });
 }
 
 /// Efface le compteur d'une clé. Appelé après une connexion réussie : quatre
 /// erreurs de frappe suivies du bon mot de passe ne doivent pas laisser quatre
-/// tentatives armées pour la suite.
+/// tentatives armées pour la suite. Depuis T-B1-08, il efface aussi la
+/// tentative réservée par `consumeLockout` pour ce succès même.
 ///
 /// PLAN S4 §11 ne dit rien du sort du compteur après un succès. Le trou a été
 /// **remonté avant écriture** et tranché par Benjamin le 2026-08-09, write-back
 /// dû vers S4 §11.
 ///
-/// Portée réelle : 1 à 4 échecs. À 5, plus aucun succès ne peut survenir pour
-/// déclencher la purge, c'est le verrou qui gouverne.
+/// Portée réelle : 1 à 5 tentatives. Au-delà, plus aucune tentative n'est
+/// réservée, c'est le verrou qui gouverne.
 export async function clearRateLimit(key: string): Promise<void> {
   await db.rateLimit.deleteMany({ where: { key } });
 }
@@ -212,10 +212,9 @@ export async function clearRateLimit(key: string): Promise<void> {
 /// Rien n'est enregistré sur un refus, volontairement : sinon chaque tentative
 /// refusée repousse l'échéance et le plafond devient un bannissement définitif.
 ///
-/// Entrée des usages qui décomptent **à l'appel** : renvoi d'activation, dépôt
-/// de photos, et demande de réinitialisation en T-V3-05. La connexion, elle,
-/// compose `peekLoginLockout` et `recordRateLimitAttempt` autour de la
-/// vérification du mot de passe, et suit le régime ferme.
+/// Entrée des usages en fenêtre glissante : renvoi d'activation, dépôt de
+/// photos, demande de réinitialisation. La connexion et la suppression de
+/// compte suivent le régime ferme, `consumeLockout`.
 ///
 /// **Sous verrou de transaction, par clé** (T-B1-04). Une transaction seule ne
 /// suffit pas : en READ COMMITTED, deux appels qui comptent puis inscrivent
