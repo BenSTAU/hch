@@ -13,6 +13,8 @@
 // existe pour tout couple de latences non nulles.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { interleavedMedians } from "@/test/interleaved-medians";
+
 /// Un aller-retour vers Postgres à travers le tunnel SSH (CLAUDE.md §Deux postes
 /// de développement fixe le seuil de repli à 80 ms de latence de tunnel ; 10 ms
 /// est une hypothèse basse, favorable au code testé).
@@ -53,8 +55,8 @@ vi.mock("@/lib/email/dispatch", () => ({
 }));
 
 vi.mock("@/lib/rate-limit", () => ({
-  // Payé sur les DEUX chemins : `activate.ts:82` décompte avant toute lecture
-  // de compte, et c'est le bon ordre. Ce n'est pas ce coût-là qui trahit.
+  // Payé sur les DEUX chemins : `resendActivation` décompte avant toute
+  // lecture de compte, et c'est le bon ordre. Ce n'est pas ce coût-là qui trahit.
   consumeRateLimit: () => apres(LATENCE_DB, { allowed: true }),
   activationRateLimitKey: (email: string) => `activation:${email}`,
   ACTIVATION_RESEND_LIMIT: 3,
@@ -87,19 +89,6 @@ const DEJA_ACTIVE = {
   hasLocalPassword: true,
 };
 
-/// Médiane plutôt que moyenne : un hoquet du ramasse-miettes emporte une
-/// moyenne, pas une médiane. Même helper que `signup.timing.test.ts:84`.
-async function medianDuration(run: () => Promise<unknown>, samples = 5) {
-  const durations: number[] = [];
-  for (let i = 0; i < samples; i += 1) {
-    const start = performance.now();
-    await run();
-    durations.push(performance.now() - start);
-  }
-  durations.sort((a, b) => a - b);
-  return durations[Math.floor(durations.length / 2)]!;
-}
-
 function renvoyer(email: string) {
   return resendActivation({ email }).catch(() => undefined);
 }
@@ -116,40 +105,75 @@ beforeEach(() => {
 });
 
 describe("resendActivation - indiscernabilité au chronomètre", () => {
-  it("répond en un temps comparable sur une adresse inconnue et sur un renvoi réel", async () => {
-    const inconnu = await medianDuration(() => renvoyer("absent@example.test"));
-    const renvoiReel = await medianDuration(() =>
-      renvoyer("camille@example.test"),
+  // Mesures ENTRELACÉES (`interleavedMedians`) : deux blocs successifs voient
+  // deux charges de machine, et un pic sur le second imitait un décrochage
+  // (ratio 4,15 sous une passe parallèle, constat 5 du testeur de T-B1-05).
+
+  function inconnu() {
+    return renvoyer("absent@example.test");
+  }
+
+  function enAttente() {
+    findAccountForSignup.mockImplementation(() =>
+      apres(LATENCE_DB, EN_ATTENTE),
     );
+    return renvoyer("camille@example.test");
+  }
+
+  function dejaActive() {
+    findAccountForSignup.mockImplementation(() =>
+      apres(LATENCE_DB, DEJA_ACTIVE),
+    );
+    return renvoyer("alix@example.test");
+  }
+
+  it("répond en un temps comparable sur une adresse inconnue et sur un renvoi réel", async () => {
+    const [cheminInconnu, renvoiReel] = await interleavedMedians([
+      () => {
+        findAccountForSignup.mockImplementation(() => apres(LATENCE_DB, null));
+        return inconnu();
+      },
+      enAttente,
+    ]);
 
     // Garde-fou : sans coût mesurable sur le chemin court, la comparaison ne
     // voudrait rien dire et un échec ne serait pas interprétable.
-    expect(inconnu).toBeGreaterThan(5);
+    expect(cheminInconnu).toBeGreaterThan(5);
 
-    // Seuil large, comme sur `authenticate` et `signup` : on ne cherche pas
-    // l'égalité au nanoseconde, on cherche l'absence de décrochage.
-    expect(renvoiReel / inconnu).toBeLessThan(3);
+    // Seuil large, comme sur `authenticate` et `signup` : on cherche l'absence
+    // de décrochage. Le chemin éligible paie une écriture de plus (le jeton),
+    // soit un ratio structurel de 1,5 avec ces latences ; l'envoi SMTP sur le
+    // chemin de réponse le porterait au-delà de 6.
+    expect(renvoiReel! / cheminInconnu!).toBeLessThan(3);
   });
 
   it("répond en un temps comparable sur un compte déjà activé", async () => {
     // Variante qui compte davantage que la précédente : ici l'adresse EXISTE
     // dans les deux cas, et seul l'état du compte change. C'est la mesure qui
     // sépare « ce compte est en attente d'activation » de « ce compte est
-    // activé » - donc celle qui dit à un attaquant quels comptes n'ont jamais
-    // été activés, et sur lesquels un lien d'activation est encore en vol.
-    findAccountForSignup.mockImplementation(() =>
-      apres(LATENCE_DB, DEJA_ACTIVE),
-    );
-    const active = await medianDuration(() => renvoyer("alix@example.test"));
+    // activé ».
+    const [active, attente] = await interleavedMedians([dejaActive, enAttente]);
 
+    expect(active).toBeGreaterThan(5);
+    expect(attente! / active!).toBeLessThan(3);
+  });
+});
+
+describe("resendActivation - l'envoi hors du chemin de réponse, sans chronomètre", () => {
+  it("répond même si l'envoi SMTP ne se termine jamais", async () => {
+    // Propriété que le chronomètre ne fait qu'approcher : si l'action attendait
+    // l'envoi, elle ne répondrait pas ici. Insensible à la charge.
+    sendActivationEmail.mockImplementation(() => new Promise(() => {}));
     findAccountForSignup.mockImplementation(() =>
       apres(LATENCE_DB, EN_ATTENTE),
     );
-    const enAttente = await medianDuration(() =>
-      renvoyer("camille@example.test"),
-    );
 
-    expect(active).toBeGreaterThan(5);
-    expect(enAttente / active).toBeLessThan(3);
+    const issue = await Promise.race([
+      resendActivation({ email: "camille@example.test" }),
+      apres(2_000, "bloquée" as const),
+    ]);
+
+    expect(issue).not.toBe("bloquée");
+    expect(sendActivationEmail).toHaveBeenCalledTimes(1);
   });
 });

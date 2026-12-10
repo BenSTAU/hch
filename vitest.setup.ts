@@ -32,9 +32,9 @@ globalThis.ResizeObserver ??= class {
 expect.extend(toHaveNoViolations);
 
 // `onUnhandledRequest: "error"` (ADR-014 §Stack) : tout appel sortant non
-// déclaré fait échouer le test au lieu de partir sur le réseau. Aujourd'hui
-// aucun handler n'est enregistré — c'est donc une interdiction complète, et
-// c'est voulu : le premier appel réseau du projet devra être décidé, pas subi.
+// déclaré fait échouer le test au lieu de partir sur le réseau. Seule la
+// recherche BAN est déclarée (`src/mocks/handlers.ts`) : tout autre appel
+// sortant reste interdit tant qu'un handler ne l'a pas décidé.
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "error" });
 });
