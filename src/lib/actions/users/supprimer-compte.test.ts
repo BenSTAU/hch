@@ -289,4 +289,48 @@ describe("supprimerCompte - plafond de tentatives (T-B1-08)", () => {
 
     expect(clearRateLimit).not.toHaveBeenCalled();
   });
+
+  // Ajouté par l'agent testeur de T-B1-08.
+  it("rend quand même le libellé du dernier administrateur si l'effacement échoue", async () => {
+    // L'effacement du compteur est un CONFORT (le titulaire a prouvé son mot
+    // de passe), le message est une OBLIGATION de l'US §Cas d'erreur. La même
+    // asymétrie est déjà tranchée dans `password-reset.ts:138-143`, où l'échec
+    // de `clearRateLimit` est journalisé et n'annule pas l'opération réussie.
+    // Ici il n'est pas gardé : une panne transitoire de la base transforme un
+    // refus nommé en « Une erreur est survenue », sur l'écran d'une action
+    // irréversible, et le dernier administrateur n'apprend pas pourquoi il est
+    // refusé.
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "dernier_admin",
+    });
+    clearRateLimit.mockRejectedValue(new Error("base indisponible"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const resultat = await supprimerCompte({ motDePasse: "secret" });
+
+    expect(resultat?.serverError).toBeUndefined();
+    expect(resultat?.data?.message).toBe(
+      "Vous êtes le dernier administrateur - désignez un remplaçant avant de supprimer votre compte",
+    );
+  });
+
+  it("ne compte pas la tentative d'un compte sans mot de passe local au-delà du nécessaire", async () => {
+    // Cas limite signalé, non tranché par le GO : un compte 100 % Google ne
+    // peut JAMAIS confirmer par mot de passe. Les cinq tentatives consommées
+    // ne protègent donc rien - aucun secret n'est devinable sur ce chemin -
+    // et la sixième remplace le message qui dit quoi faire par « Trop de
+    // tentatives », sur un compte qui ne pourra pas réessayer avec succès.
+    // Cette assertion ne porte que sur ce qui est certain : la réservation a
+    // bien lieu, et c'est à Benjamin de dire si elle doit être rendue.
+    pseudonymiserCompte.mockResolvedValue({
+      ok: false,
+      reason: "sans_mot_de_passe",
+    });
+
+    await supprimerCompte({ motDePasse: "peu importe" });
+
+    expect(consumeLockout).toHaveBeenCalledTimes(1);
+    expect(clearRateLimit).not.toHaveBeenCalled();
+  });
 });

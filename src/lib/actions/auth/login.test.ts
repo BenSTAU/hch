@@ -504,6 +504,25 @@ describe("login - plafond d'échecs", () => {
     expect(clearRateLimit).toHaveBeenCalledWith("login:admin@homecyclhome.fr");
   });
 
+  it("connecte quand même si l'effacement du compteur échoue", async () => {
+    // Constat 1 du testeur de T-B1-08 : l'effacement est un confort, la
+    // connexion d'un titulaire qui a donné le bon mot de passe ne l'est pas.
+    // Même règle que `password-reset.ts`, qui journalise cet échec.
+    authenticateWithPassword.mockResolvedValue({
+      ok: true,
+      user: { id: "user-1", roles: ["ROLE_ADMIN"] },
+    });
+    clearRateLimit.mockRejectedValueOnce(
+      Object.assign(new Error("transaction"), { code: "P2028" }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await login(CREDENTIALS).catch(() => undefined);
+
+    expect(createSession).toHaveBeenCalledWith("user-1", ["ROLE_ADMIN"]);
+    expect(redirect).toHaveBeenCalledWith(DEFAULT_DESTINATION);
+  });
+
   it("compte pour un email qui ne correspond à aucun compte", async () => {
     // DoD T-V3-03 : sans ça, « trop de tentatives » ne s'afficherait que pour
     // les comptes existants et redeviendrait l'oracle d'énumération que le

@@ -85,6 +85,12 @@ test.afterAll(async () => {
   await db.user.deleteMany({
     where: { id: { in: [...comptesCrees, techId] } },
   });
+  // `rate_limits` n'a aucune clé étrangère (PLAN S4 §11.2) : les compteurs des
+  // comptes de test survivraient aux comptes eux-mêmes jusqu'à la purge des
+  // 24 h, sur une base de développement partagée entre les deux postes.
+  await db.rateLimit.deleteMany({
+    where: { key: { in: comptesCrees.map((id) => `suppression:${id}`) } },
+  });
   await db.$disconnect();
 });
 
@@ -226,6 +232,70 @@ test.describe("Droit à l'oubli - ce qui protège", () => {
     expect(compte.email).toBe(email);
     expect(compte.deletedAt).toBeNull();
     expect(compte.isActive).toBe(true);
+  });
+
+  // Ajouté par l'agent testeur de T-B1-08. Les tests unitaires de
+  // `supprimer-compte.test.ts` remplacent `consumeLockout` par un double, et
+  // `rate-limit.db.test.ts` éprouve le helper sur une clé synthétique : rien
+  // ne branchait les deux. Ce qui se joue ici, et nulle part ailleurs, c'est
+  // que le compteur de CETTE action monte vraiment en base, sur la clé de
+  // l'utilisateur de la session, et que le libellé arrive à l'écran.
+  test("cinq mots de passe faux ferment la suppression, y compris au bon", async ({
+    page,
+  }) => {
+    const { email, userId } = await semerClientAvecHistorique(
+      page,
+      "oubli-plafond",
+    );
+    await seConnecterClient(page, email);
+
+    await page.goto("/mon-compte/supprimer");
+    await page.getByRole("button", { name: "Supprimer mon compte" }).click();
+    const champ = page.getByLabel(/saisissez votre mot de passe/i);
+    const confirmer = page.getByRole("button", {
+      name: /Supprimer définitivement/,
+    });
+
+    await champ.fill("ce-n-est-pas-le-bon");
+    // Cinq tentatives, pas quatre ni six : c'est la cinquième qui arme le
+    // verrou, et elle doit encore répondre « mot de passe incorrect ». Le
+    // bouton est `disabled` pendant la transition, donc chaque clic attend
+    // le retour du précédent - c'est ce qui rend la boucle déterministe.
+    for (let tentative = 1; tentative <= 5; tentative += 1) {
+      await confirmer.click();
+      await expect(page.getByRole("alert")).toHaveText(
+        "Mot de passe incorrect",
+      );
+      await expect(confirmer).toBeEnabled();
+    }
+
+    await confirmer.click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Trop de tentatives. Réessayez dans 10 minutes.",
+    );
+
+    // Le régime est FERME : le bon mot de passe ne lève pas le verrou, sinon
+    // « 5 tentatives puis 10 minutes » ne voudrait rien dire. C'est aussi ce
+    // qui prouve que la réservation précède la vérification.
+    await champ.fill(MOT_DE_PASSE_CLIENT);
+    await expect(confirmer).toBeEnabled();
+    await confirmer.click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Trop de tentatives. Réessayez dans 10 minutes.",
+    );
+
+    // L'oracle qui compte est en base : le message pourrait être juste et
+    // l'effacement avoir eu lieu quand même.
+    const compte = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(compte.email).toBe(email);
+    expect(compte.deletedAt).toBeNull();
+
+    // Le compteur est bien celui de l'identifiant de session, et il porte
+    // exactement les cinq tentatives réservées - la sixième et la septième,
+    // refusées, n'inscrivent rien.
+    expect(
+      await db.rateLimit.count({ where: { key: `suppression:${userId}` } }),
+    ).toBe(5);
   });
 });
 

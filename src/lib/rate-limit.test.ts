@@ -196,6 +196,109 @@ describe("géocodage anonyme - clé par IP (PLAN S4 §11.1 amendé, T-B1-08)", (
   });
 });
 
+// Ajouté par l'agent testeur de T-B1-08. `X-Real-IP` est une CHAÎNE de
+// l'extérieur : nginx est censé l'écraser, mais la fonction de clé est le seul
+// endroit du dépôt où cette chaîne est interprétée, et elle doit survivre à
+// n'importe quoi. Une exception ici remonterait en `serverError` et rendrait
+// une réponse que les autres chemins de `verifierAdresse` n'ont pas.
+describe("géocodage anonyme - en-tête hostile ou tordu", () => {
+  /// Formes valides, formes limites, formes invalides, et deux tentatives de
+  /// détournement de l'espace de noms des compteurs de compte.
+  const ENTETES = [
+    "203.0.113.7",
+    "  203.0.113.7  ",
+    "203.0.113.7%eth0",
+    "203.0.113.7\n",
+    "2001:db8:1:2::1",
+    "2001:DB8:1:2::1",
+    "fe80::1%eth0",
+    "fe80::1%25eth0",
+    "::",
+    "::1",
+    "0:0:0:0:0:0:0:0",
+    "1:2:3:4:5:6:7::",
+    "::ffff:0.0.0.0",
+    "::ffff:255.255.255.255",
+    "::ffff:1.2.3.4",
+    "::1.2.3.4",
+    "64:ff9b::1.2.3.4",
+    "2001:db8::1.2.3.4",
+    "1:2:3:4:5:6:1.2.3.4",
+    "1:2:3:4:5::1.2.3.4",
+    "999.999.999.999",
+    "2001:db8:::1",
+    "203.0.113.7, 10.0.0.1",
+    "login:victime@example.test",
+    "geocodage:203.0.113.7",
+    "sans-ip",
+    "%",
+    "%%",
+    "",
+    " ",
+    "x".repeat(5_000),
+  ] as const;
+
+  it("ne lève jamais, et rend toujours une clé du seul espace géocodage", () => {
+    for (const entete of ENTETES) {
+      const cle = geocodageRateLimitKey(entete);
+      expect(cle.startsWith("geocodage:")).toBe(true);
+      expect(cle).not.toContain("\n");
+    }
+    expect(geocodageRateLimitKey(null).startsWith("geocodage:")).toBe(true);
+  });
+
+  it("ne fabrique jamais la clé d'un compteur de compte", () => {
+    // Le seul séparateur entre les usages est le préfixe (PLAN S4 §11.1) : une
+    // IP qui produirait `login:…` offrirait à un anonyme le compteur d'un
+    // titulaire, donc son verrou de connexion.
+    for (const entete of [...ENTETES, null]) {
+      const cle = geocodageRateLimitKey(entete);
+      for (const prefixe of [
+        "login:",
+        "activation:",
+        "reset:",
+        "upload:",
+        "suppression:",
+      ]) {
+        expect(cle.startsWith(prefixe)).toBe(false);
+      }
+    }
+  });
+
+  it("donne la même clé à deux écritures du même /64", () => {
+    // Si la forme compressée et la forme longue donnaient deux clés, le plafond
+    // se contournerait en changeant de notation - nginx n'en écrit qu'une, mais
+    // rien dans le code ne le garantit.
+    const attendue = geocodageRateLimitKey("2001:db8:1:2::1");
+    for (const variante of [
+      "2001:0db8:0001:0002:0000:0000:0000:0001",
+      "2001:db8:1:2:0:0:0:1",
+      "2001:DB8:1:2::1",
+      "  2001:db8:1:2::1  ",
+      "2001:db8:1:2::1%eth0",
+      "2001:db8:1:2:ffff:ffff:ffff:ffff",
+    ]) {
+      expect(geocodageRateLimitKey(variante)).toBe(attendue);
+    }
+  });
+
+  it("ne confond pas deux /64 voisins, ni l'IPv4 avec l'IPv6 qui l'encapsule", () => {
+    const cles = new Set([
+      geocodageRateLimitKey("2001:db8:1:2::1"),
+      geocodageRateLimitKey("2001:db8:1:3::1"),
+      geocodageRateLimitKey("2001:db8:2:2::1"),
+      geocodageRateLimitKey("203.0.113.7"),
+      geocodageRateLimitKey("203.0.113.8"),
+      geocodageRateLimitKey("geocodage:sans-ip"),
+    ]);
+    expect(cles.size).toBe(6);
+    // L'IPv4 encapsulée en notation pointée rejoint bien sa propre IPv4.
+    expect(geocodageRateLimitKey("::ffff:203.0.113.7")).toBe(
+      geocodageRateLimitKey("203.0.113.7"),
+    );
+  });
+});
+
 // Régime FERME (SPEC §298-300) : la connexion et, depuis T-B1-08, la
 // suppression de compte. La tentative est RÉSERVÉE sous le verrou de la clé
 // avant la vérification du mot de passe, et le succès efface le compteur :

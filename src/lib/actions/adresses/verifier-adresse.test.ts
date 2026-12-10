@@ -144,3 +144,77 @@ describe("verifierAdresse - plafond par IP (T-B1-08)", () => {
     });
   });
 });
+
+// Ajouté par l'agent testeur de T-B1-08.
+describe("verifierAdresse - plafond par IP, cas limites", () => {
+  it("ramène une IPv6 à son /64 avant de décompter", async () => {
+    // Un accès IPv6 reçoit un /64 entier : sans ce regroupement, le plafond se
+    // contournerait en changeant les 64 bits bas, et le seul test de l'action
+    // portait sur une IPv4.
+    entetes = new Headers({ "x-real-ip": "2001:db8:1:2:3:4:5:6" });
+
+    await verifierAdresse(SUGGESTION);
+
+    expect(consumeRateLimit.mock.calls[0]?.[0]).toBe(
+      "geocodage:2001:db8:1:2::/64",
+    );
+  });
+
+  it("donne deux compteurs à deux visiteurs, et un seul à deux appels du même", async () => {
+    // La propriété qui fait du plafond autre chose qu'un compteur global : un
+    // visiteur ne doit pas fermer le tunnel à tous les autres.
+    entetes = new Headers({ "x-real-ip": "203.0.113.7" });
+    await verifierAdresse(SUGGESTION);
+    await verifierAdresse(SUGGESTION);
+    entetes = new Headers({ "x-real-ip": "198.51.100.4" });
+    await verifierAdresse(SUGGESTION);
+
+    const cles = consumeRateLimit.mock.calls.map(([cle]) => cle);
+    expect(cles).toEqual([
+      "geocodage:203.0.113.7",
+      "geocodage:203.0.113.7",
+      "geocodage:198.51.100.4",
+    ]);
+  });
+
+  it("décompte même quand l'adresse est introuvable, sans jeton gratuit", async () => {
+    // Sinon le martèlement le moins cher - un libellé qui ne résout rien -
+    // serait exactement celui que le plafond ne verrait pas, alors qu'il coûte
+    // un appel sortant à la BAN comme les autres.
+    server.use(http.get(BAN_SEARCH_URL, () => reponseBan([])));
+
+    const resultat = await verifierAdresse(SUGGESTION);
+
+    expect(consumeRateLimit).toHaveBeenCalledTimes(1);
+    expect(resultat?.data).toEqual({
+      ok: false,
+      message: "Adresse introuvable. Vérifiez les informations.",
+      horsZone: false,
+    });
+  });
+
+  it("décompte même quand la BAN est en panne", async () => {
+    server.use(
+      http.get(BAN_SEARCH_URL, () => new Response(null, { status: 503 })),
+    );
+
+    const resultat = await verifierAdresse(SUGGESTION);
+
+    expect(consumeRateLimit).toHaveBeenCalledTimes(1);
+    expect(resultat?.data).toMatchObject({ ok: false, message: INDISPONIBLE });
+  });
+
+  it("ne confond pas un refus de quota avec un hors zone", async () => {
+    // `horsZone` pilote l'écran du tunnel : à `true`, il traite le refus comme
+    // définitif pour cette adresse. Un quota dépassé est temporaire, et
+    // l'adresse n'est pas en cause.
+    consumeRateLimit.mockResolvedValue({ allowed: false, retryAfterMs: 1_000 });
+
+    const resultat = await verifierAdresse(SUGGESTION);
+
+    expect(resultat?.data).toMatchObject({
+      horsZone: false,
+      message: TROP_DE_VERIFICATIONS,
+    });
+  });
+});
